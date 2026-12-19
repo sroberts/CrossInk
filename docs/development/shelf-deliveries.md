@@ -1,0 +1,372 @@
+# Design: Shelf Deliveries and Scheduled Check-In
+
+Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phases 2-6 not started. Spans this repo and `sroberts/shelf`.
+
+## Goal
+
+[Shelf](https://github.com/sroberts/shelf) should be able to put books on the reader without anyone touching
+either device. On a fixed schedule (one hour by default) the reader wakes, joins one preferred Wi-Fi network if
+it is in range, asks Shelf for anything queued for it, downloads it, and goes back to sleep. The long-term use is a
+news brief that Shelf builds every morning and the reader has waiting when it is picked up.
+
+Out of scope for v1: deleting or expiring files on the reader, two-way sync of files, and uploading progress or
+stats during a check-in (KOReader sync already covers progress).
+
+## Decisions So Far
+
+| Question | Decision |
+| --- | --- |
+| Target device | Xteink X4 Pro (ESP32-S3) first; Sticky gets it for free. |
+| X3 / X4 (ESP32-C3) | No timer. Check in opportunistically, at most once per interval (Phase 6). |
+| Protocol | An OPDS acquisition feed of pending deliveries, using the reader account and OPDS client the reader already has. |
+| Receipts | The reader confirms each saved file with `POST /opds/deliveries/<id>/ack`. A complete send only marks the item "sent". |
+| Folder | Deliveries are saved to `/Shelf` on the SD card. |
+
+## Hardware Constraint That Shapes Everything
+
+- **X3/X4 cannot wake on a timer while on battery.** The C3 sleep path drives the battery latch (GPIO13) LOW
+  (`lib/hal/HalPowerManager.cpp:170-182`), and the board profile documents that as the battery power-off
+  (`freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h:1065-1071`). The next boot is a cold
+  `ESP_RST_POWERON` that the firmware treats as a power-button press (`lib/hal/HalGPIO.cpp:472-474`). Nothing is
+  running, so no timer can fire.
+- **S3 boards stay powered in sleep.** The S3 path holds the latches HIGH through sleep
+  (`lib/hal/HalPowerManager.cpp:184-194`), so the RTC timer can be armed next to the power-button wake source.
+- **The X4 Pro has the parts the scheduler needs.**
+  - A BM8563 RTC gives wall-clock time for a morning check.
+  - A CW2017 fuel gauge gives battery percentage for a low-battery skip.
+  - Both are in `BoardConfig.h`, in the `XTEINK_X4_PRO` profile starting at line 1936.
+
+## Architecture
+
+```
+          Shelf (shelf serve)                                    CrossInk reader (X4 Pro)
+ ┌──────────────────────────────────────┐            ┌──────────────────────────────────────────┐
+ │ enqueue: CLI / REST / MCP / web UI   │            │ deep sleep ── RTC timer ──► timer wake    │
+ │ auto-deliver shelves, morning brief  │            │   headless boot: SD + settings only       │
+ │            │                         │            │   join preferred SSID (bounded timeout)   │
+ │            ▼                         │   HTTPS    │   GET /opds/deliveries  (Basic auth)      │
+ │ progress.db: deliveries table  ◄─────┼────────────┤   GET /opds/book/<sha>.epub  (each item)  │
+ │ /opds/deliveries feed (per account)  │            │   validate, write, refresh library index  │
+ │ mark delivered on complete send      │            │   arm next timer ──► deep sleep           │
+ └──────────────────────────────────────┘            └──────────────────────────────────────────┘
+```
+
+The reader always initiates. Shelf may be on the LAN or behind Outpost/Funnel; it never needs to reach the reader,
+which is asleep nearly all the time anyway.
+
+---
+
+## Shelf Side
+
+### Deliveries store
+
+- Add a `deliveries` table to `progress.db`, the durable per-account store. The library index is a deletable cache
+  (`internal/library/db.go:105-113`), so delivery state must not live there.
+- Follow the existing pattern for new tables: `CREATE TABLE IF NOT EXISTS` from a new `ensureDeliveries()` chained
+  off `ensureSelfRegistered()` (`internal/kosync/store.go:129-152`), with no schema-version bump.
+
+```sql
+CREATE TABLE IF NOT EXISTS deliveries (
+  id           INTEGER PRIMARY KEY,
+  username     TEXT NOT NULL,          -- reader account
+  sha256       TEXT NOT NULL,          -- book identity, as highlights use
+  title        TEXT NOT NULL,          -- for listing, even if the book later leaves the index
+  source       TEXT NOT NULL,          -- 'manual' | 'shelf:<name>' | 'brief'
+  enqueued_at  INTEGER NOT NULL,
+  sent_at      INTEGER,                -- last complete send of the file
+  delivered_at INTEGER,                -- set by the reader's ack; NULL = pending
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (username, sha256)
+);
+```
+
+- Key by SHA-256, as `highlights` do (`internal/kosync/highlights.go:24-28`). The OPDS acquisition URL already uses
+  it (`internal/opds/catalog.go:374-376`).
+- A metadata edit changes the hash, so pending rows need re-keying in the same place `MoveHighlights` runs
+  (`highlights.go:218-221`).
+- `DeleteUser` (`store.go:411`) must also delete the account's delivery rows.
+
+### Feed: `GET /opds/deliveries`
+
+- An acquisition feed of the caller's **pending** (not yet acknowledged) deliveries, oldest first.
+- Each entry's acquisition link is `/opds/deliveries/<id>.epub`, not the shared `/opds/book/<sha>` route, so the
+  download handler knows which delivery row it is serving and can check that the row belongs to the caller.
+- Phase 1 queues EPUBs only. The firmware downloads only `application/epub+zip` links (`compat.go:51-57`), so
+  enqueueing a PDF, TXT or XTC is refused with a clear error rather than queued and never fetched.
+- Keep within the firmware parser's limits (`internal/opds/compat.go`):
+  - at most `DefaultPageSize` (48) entries, with no pagination needed in practice
+  - an `application/epub+zip` acquisition link on each entry
+  - absolute-path hrefs only
+  - the existing byte caps on title, author and id fields
+- Each entry's id is `urn:shelf:delivery:<id>`, so the reader can log it.
+- The feed needs the account name. Today `authed()` discards it (`internal/opds/server.go:132`, `:138`).
+  - Pass the user through the request context.
+  - Both `Identify` and Basic auth can set it.
+  - Existing handlers ignore it.
+- Leave it out of the root navigation feed, or list it only when non-empty. Other OPDS clients then see no change.
+
+### Sent and delivered
+
+- The delivery download handler wraps the `ResponseWriter` to count bytes. It sets `sent_at` only when a non-Range
+  `GET` wrote the file's full size without a write error. `http.ServeContent` does not report completion, which is
+  why the writer needs wrapping. Every request increments `attempts`.
+- **Ack:** `POST /opds/deliveries/<id>/ack`, with the same Basic auth, sets `delivered_at`.
+  - The reader sends it only after the file validated and was renamed into place, or after `FILE_EXISTS`.
+  - It answers `204` and is idempotent: a repeated ack is also `204`.
+  - Another account's id, or an unknown one, gets `404`, so ids cannot be probed.
+  - The ack URL comes from the entry id `urn:shelf:delivery:<id>`, which the firmware parser keeps
+    (`compat.go:14-19`). The reader builds the URL itself; the feed does not need a second link.
+- An item stays in the feed until it is acknowledged. That covers both a truncated transfer and "every byte arrived,
+  but the EPUB failed validation or the SD write failed".
+- Because `sent_at` and `delivered_at` are separate, Shelf can show "sent, never confirmed" in the delivery list.
+  An item stuck there points at the reader side.
+
+### Enqueueing
+
+- Put the logic on `api.Service` (`internal/api/service.go:61-81`), using a new `Deliveries` store field.
+- Expose it in four places:
+  - **REST:**
+    - `POST /v1/deliveries` with `{account, book_id | sha256}`
+    - `GET /v1/deliveries?account=` to list
+    - `DELETE /v1/deliveries/{id}` to cancel or resend
+    - Add the routes to the `routes` table (`internal/api/rest.go:96-149`) and to `openapi.json`;
+      `TestOpenAPIMatchesRoutes` enforces both.
+  - **MCP:** `deliver_to_reader` and `list_deliveries` tools (`internal/api/mcp.go:218+`).
+  - **CLI:** `shelf deliver <query> [--account NAME]`.
+  - **Web UI:** a "Send to reader" action on the book view.
+- These are admin-only automatically, because reader accounts are refused outside OPDS and kosync
+  (`cmd/shelf/cmd_serve.go:138-148`).
+
+### Auto-deliver shelves (Phase 4)
+
+- Add `deliver_to = "<account>"` to a `[[shelf]]` in `shelves.toml` (`internal/library/shelves.go:30-43`).
+- After each scan or import (`svc.OnImport` / `poller.OnImport`), enqueue any member not yet in `deliveries`.
+- A query shelf such as `series:Mail` then forwards newsletters to the reader without new code.
+
+### Keeping `shelf sync` from duplicating deliveries (Phase 4)
+
+The planner matches only by manifest path or exact device path (`internal/sync/plan.go:375-403`). A delivered file
+it has never heard of becomes an orphan, and the same book gets uploaded again elsewhere.
+
+- Link a reader account to a configured device: `reader_account = "<name>"` on `[[device]]`.
+- When a delivery completes, write a manifest entry for that device. It pins `DevicePath` to where the reader saved
+  the file and records the SHA/DocID of the raw bytes served (`internal/sync/manifest.go:43-63`).
+- The reader always saves to `/Shelf/<Content-Disposition filename>`. The filename is `Author - Title.epub`
+  (`internal/opds/server.go:443-454`), so Shelf can compute the path.
+- `/Shelf` is the same folder as Shelf's own on-device state directory `/shelf` (`internal/sync/manifest.go:228-230`),
+  because FAT32 ignores case. Books sit beside `device.json` and `manifest.json`, which is harmless. The planner must
+  not count delivered books there as orphans, and the manifest pinning above is what prevents that.
+
+### Morning brief (Phase 5)
+
+- Add a scheduled job in `shelf serve`, next to the classifier and mail poller loops
+  (`cmd/shelf/cmd_serve.go:325-346`), at a configured local time.
+- Gather:
+  - the last 24 h of mail-imported items (`internal/mailbox/poller.go:232-275`)
+  - optionally, configured feeds
+- Summarize with `ai.Client.Chat` (`internal/ai/client.go`, ~:248).
+- Build the book with `epub.WriteSimple` (`internal/epub/build.go:18-36`).
+  - `WriteSimple` takes plain paragraphs only. A brief needs headings, and probably links back to the source issues
+    in the library, so extend `SimpleBook` with sections first.
+- Import it to `Briefs/{date}`, then enqueue with `source='brief'`.
+- Schedule the reader's morning check-in for a little after the brief job (see the next section).
+
+---
+
+## CrossInk Side
+
+### Capability gate
+
+- Add `CROSSINK_APP_CAP_TIMED_WAKE` to `include/AppCapabilities.h`.
+  - On for S3 boards whose latches stay held in sleep: X4 Pro and Sticky.
+  - Off for C3, and off in the simulator unless the smoke test forces it.
+- Activities and settings read the capability helper, not raw device macros.
+- The manual "Check Shelf now" action and its download code are **not** gated, and must stay within C3 heap limits.
+  Phase 6 runs the same code on X3/X4.
+
+### Settings
+
+- New fields in `CrossPointSettings`, persisted as usual. Each one also needs its Settings UI row (`SettingsList`)
+  and `tr(STR_*)` strings in `lib/I18n/translations/english.yaml`.
+- Location: **Settings > System > Shelf Check-In**.
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| Check-in | Off / On | Off |
+| Interval | 15 min, 30 min, 1 h, 2 h, 4 h | 1 h |
+| Network | one of the saved SSIDs (`WifiCredentialStore`, max 8) | last connected |
+| Server | one of the saved OPDS servers (`OpdsServerStore`) | — |
+| Morning check | Off / HH:MM local | Off |
+| Skip below battery | Off, 10%, 20%, 30% | 20% |
+
+- Store the server by URL, not by index; indices shift when servers are removed.
+- The feed URL is `<server root>/deliveries`, a fixed convention shared with Shelf. Discovering it from the root
+  feed would cost one extra request on every check-in.
+
+### Wake source and boot path
+
+1. **Wake reason.** Add `HalGPIO::WakeupReason::Timer` for `ESP_RST_DEEPSLEEP` + `ESP_SLEEP_WAKEUP_TIMER`
+   (`lib/hal/HalGPIO.cpp:462-484`). Today that combination falls through to `Other` and performs a full boot.
+
+2. **Arming.** Add `HalPowerManager::setTimerWake(uint32_t seconds)` (0 = none). `startDeepSleep()` calls
+   `esp_sleep_enable_timer_wakeup()` just before `esp_deep_sleep_start()` (`lib/hal/HalPowerManager.cpp:209-213`).
+   Arming happens after `esp_sleep_config_gpio_isolate()`, so it cannot disturb the power-button wake set up there.
+
+3. **Next-wake computation.** A pure function `ShelfCheckIn::secondsUntilNext(nowUtc, lastAttemptUtc, settings)`
+   returns the sooner of two times:
+   - `lastAttempt + interval`
+   - the next local morning-check time, from the BM8563 via `halClock` / `trustedtime`
+
+   `enterDeepSleep()` (`src/main.cpp:1236`) and the headless path both use it. A manual wake that checked in
+   therefore resets the clock. Keep it pure so it gets a native CTest.
+
+4. **Headless check-in.** In `setup()` (`src/main.cpp`), right after storage, `SETTINGS`, `APP_STATE`, and the
+   OPDS/Wi-Fi stores load (~:1615-1625), and **before** `setupDisplayAndFonts()`:
+
+   ```cpp
+   if (wakeupReason == HalGPIO::WakeupReason::Timer && appCaps::timedWake()) {
+     ShelfCheckIn::runHeadless();          // bounded; never touches display, frontlight, touch
+     storage shutdown + setTimerWake(next) + powerManager.startDeepSleep(gpio);
+   }
+   ```
+
+   - The panel was put to sleep showing the sleep screen. Without `display.begin()` it keeps showing it, so a check-in
+     is invisible.
+   - `SLEEP_FRAME_FILE` and `APP_STATE.showBootScreen` are left alone, so the next real wake looks exactly as it
+     would have.
+   - `startDeepSleep()` re-holds the display RESET and the rails through `powerDownRailsForSleep()`, so skipping
+     display init leaves the pins in their sleep state.
+   - **Power button during a check-in:** GPIO wake is not armed while awake. `runHeadless()` polls the power pin
+     between steps. On a press it disconnects Wi-Fi, shuts storage down and `ESP.restart()`s. The restart boots as
+     `Other`, which is a normal boot. A half-written download stays a `.part` file (`stageAsPart`), and the next
+     check-in replaces it.
+
+5. **Timer wake while on USB.** It behaves the same. The `AfterUSBPower` route is unrelated, because it covers
+   cold `POWERON` resets only.
+
+### `ShelfCheckIn::runHeadless()` — `src/network/ShelfCheckIn.{h,cpp}`
+
+A plain function module, not an Activity: nothing is shown, and there is no render task yet.
+
+1. **Gate.** Return early unless every check passes:
+   - The feature is on.
+   - A server and SSID are configured.
+   - The battery is at or above the threshold, or USB is connected.
+   - The interval has elapsed. This guards against a stray early wake.
+2. **Join the preferred network.**
+   - Factor the radio setup out of `WifiSelectionActivity::attemptConnection()`
+     (`src/activities/network/WifiSelectionActivity.cpp:654-720`): STA mode, `persistent(false)`, all-channel scan,
+     the `CrossPoint-Reader-<MAC>` hostname, and `begin()`.
+   - Move it into a UI-free helper, `src/network/WifiConnect.{h,cpp}`, with
+     `bool connectSaved(const char* ssid, uint32_t timeoutMs)`, so both paths share it.
+   - Timeout 15 s. Hold a `WifiPowerSaveGuard` (`src/network/WifiPowerSaveGuard.h`) only for the downloads.
+   - Do not scan for, or fall back to, other saved networks. Joining an unexpected network every hour is the
+     surprise to avoid.
+3. **Fetch the feed.**
+   - `HttpDownloader::fetchUrl` streams the response into `OpdsParser`, with the WOLFSSL transport and Basic auth
+     from `OpdsServer`.
+   - This is the same pairing `OpdsBookBrowserActivity` uses (`src/activities/browser/OpdsBookBrowserActivity.cpp:674-705`).
+4. **Download each entry**, at most 5 per check-in and with a total budget of 120 s.
+   - Use `HttpDownloader::downloadToFile` with the options the OPDS browser uses (`:1070-1091`):
+     - `stageAsPart`
+     - `checkFreeSpace`
+     - `reserveFullRecord`
+     - `validate` (checks for `META-INF/container.xml`)
+     - `useServerFilename` (so Shelf can predict the path)
+   - Save into `/Shelf`, whatever the server's OPDS download folder is set to.
+   - `shouldCancel` returns true when the power pin is pressed or the budget is spent.
+   - `FILE_EXISTS` counts as success: the reader already has it. Because Shelf marks a row delivered only on a
+     complete send, a retry after a lost acknowledgement does not create a duplicate.
+   - After an overwrite, call `clearBookCachePreservingUserState(path, true)` (as at `:1111-1122`).
+5. **Finish.**
+   - `library::invalidateLibraryIndex()`.
+   - Write `/.crosspoint/shelf_checkin.json` with:
+     - last attempt and last success (UTC)
+     - last result code
+     - the paths of new items not yet seen (bounded to 8)
+   - Wi-Fi off.
+   - Before the index refresh, send `POST <server root>/deliveries/<id>/ack` for each item that validated and was
+     saved, or that already existed. A failed ack is only logged; the item comes back in the next feed, hits
+     `FILE_EXISTS`, and is acknowledged then.
+
+- **Heap:** no display buffers, fonts, or activity stack are loaded yet, so this runs with more free heap than any
+  in-app network screen. No new long-lived allocations are needed: parser and download buffers are scoped to the
+  call and freed before sleep.
+- **Stack:** this runs on the main task, at the same depth as the OPDS browser's download path.
+- **C3 constraint:** the same code runs on the C3 in Phase 6 from a minimal network boot. Do not use PSRAM-only
+  buffers.
+
+### Surfacing new items
+
+- On the next real wake, if `shelf_checkin.json` lists unseen items, Home shows one toast ("2 new from Shelf") and
+  clears the list.
+- New files already appear in Recent/Library through the index refresh.
+- Drawing a badge on the sleep screen during the headless wake was considered and rejected for v1. It would need
+  display and font init on every check-in, which costs power, and partial refreshes would wear on the retained
+  sleep image.
+
+### Manual "Check Shelf now" (Phase 2, all devices)
+
+- A Settings action and a Quick Action.
+- It launches a small `ShelfCheckInActivity` that runs the same `ShelfCheckIn` steps with a status line, using the
+  usual network boot.
+- Add `NetworkBootTarget::SHELF_CHECKIN` in `src/SilentRestart.h`, so the C3 starts from the minimal network boot
+  like OPDS does.
+- This proves the protocol end to end before any sleep and wake work, and it is the only path X3/X4 get until
+  Phase 6.
+
+---
+
+## Power Budget (X4 Pro) — to be measured, not assumed
+
+Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
+
+- **Unmeasured inputs:**
+  - The time for a check-in with nothing queued: boot to SD to associate to one TLS GET to sleep. Probably several
+    seconds.
+  - The X4 Pro's deep-sleep current with the rails as `powerDownRailsForSleep()` leaves them.
+- **Run before Phase 3 ships:** measure both on a USB power meter, with Check-in on vs off over 24 h, and pick the
+  default interval from the result.
+- **Tracking:** the battery diagnostic log (`BatteryDiagnosticLog`) should record a `CheckIn` event so drain can be
+  tracked on real units.
+
+## Phases
+
+| # | Repo | Deliverable | Verifiable by |
+| --- | --- | --- | --- |
+| 1 | shelf | `deliveries` table, `/opds/deliveries` feed and download, ack endpoint, `shelf deliver` CLI + REST + MCP | `curl -u reader:pw .../opds/deliveries`; Go tests incl. a `firmware_test.go` parity case |
+| 2 | CrossInk | `WifiConnect` helper, `ShelfCheckIn` module, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
+| 3 | CrossInk | `WakeupReason::Timer`, timer arming, headless boot path, settings, Home toast | X4 Pro serial log over a few hours; power meter |
+| 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files | `shelf sync --dry-run` shows no duplicate after a delivery |
+| 5 | shelf | Morning brief job + richer `SimpleBook` | Brief appears in the feed at the configured time |
+| 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |
+
+## Testing
+
+- **Native CTest (`test/`):**
+  - `secondsUntilNext()`: interval only, morning time ahead or behind, DST/UTC-offset edges (see the TZ sign note in
+    `.claude/CONTEXT.md`), and a clock that has never been set.
+  - Feed-entry filtering and the item cap.
+- **Simulator:** `esp_deep_sleep_start()` is a no-op there, so add an `OpdsCatalogSmokeTest`-style smoke test that
+  calls `ShelfCheckIn::runHeadless()` directly against a fixture feed.
+- **Hardware (X4 Pro):**
+  1. Queue a book in Shelf.
+  2. Set Interval to 15 min and put the reader to sleep.
+  3. Expect `Wake route: TIMER`, then the `SHELF` check-in log lines, then `Entering deep sleep` within about 20 s,
+     with the sleep screen unchanged.
+  4. Wake the reader: the toast shows and the book is in Recent.
+  5. Repeat with Shelf stopped: the timeout path still sleeps.
+  6. Repeat out of Wi-Fi range: it gives up after 15 s.
+  7. Repeat with a power-button press mid-download: normal boot, and a `.part` file that the next check-in replaces.
+- **Cache:** no EPUB cache format changes, so no cache reset is needed.
+
+## Open Questions
+
+1. **Retention.** Daily briefs pile up. Should the reader delete briefs older than N days itself, during a check-in,
+   in a Shelf-owned folder only? Or should that wait for Shelf's own sync (`--prune`)?
+2. **C3 trigger.** You chose "check on wake + connect". Checking in on *wake* adds Wi-Fi and TLS time before the
+   reader is usable. Checking in when the reader **goes to sleep**, if one is due, costs you no waiting, because
+   the sleep screen is already up and you have put it down.
+   - Recommendation: do it on the way to sleep.
+   - Also check in when another Wi-Fi feature exits. That needs a shared exit hook, because each network activity
+     `silentRestart()`s on exit today (e.g. `OpdsBookBrowserActivity.cpp:124-141`).
