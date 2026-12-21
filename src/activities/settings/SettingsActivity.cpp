@@ -334,6 +334,7 @@ void SettingsActivity::rebuildSettingsLists() {
   systemFilesCacheSettings.clear();
   fileBrowserSettings.clear();
   systemReadingStatsSettings.clear();
+  systemShelfSettings.clear();
   systemGlobalStatsSettings.clear();
 
   if (isFileBrowserView()) {
@@ -379,6 +380,7 @@ void SettingsActivity::rebuildSettingsLists() {
   systemAdvancedSettings = buildSystemAdvancedSettingsList(allSettings);
   systemFilesCacheSettings = buildSystemFilesCacheSettingsList(allSettings);
   systemReadingStatsSettings = buildSystemReadingStatsSettingsList(allSettings);
+  systemShelfSettings = buildSystemShelfSettingsList(allSettings);
   systemGlobalStatsSettings = buildSystemGlobalStatsSettingsList(allSettings);
   controlsSettings = buildControlsSettingsParentList(allSettings);
   controlsPowerSettings = buildControlsPowerSettingsList(allSettings);
@@ -498,6 +500,9 @@ void SettingsActivity::setCurrentSettingsForCategory() {
         case SettingAction::SystemReadingStats:
           currentSettings = &systemReadingStatsSettings;
           break;
+        case SettingAction::SystemShelf:
+          currentSettings = &systemShelfSettings;
+          break;
         case SettingAction::SystemGlobalStats:
           currentSettings = &systemGlobalStatsSettings;
           break;
@@ -552,6 +557,8 @@ StrId SettingsActivity::activeSubmenuTitleId() const {
       return StrId::STR_SYSTEM_FILES_CACHE;
     case SettingAction::SystemReadingStats:
       return StrId::STR_READING_STATS;
+    case SettingAction::SystemShelf:
+      return StrId::STR_SHELF;
     case SettingAction::SystemGlobalStats:
       return StrId::STR_ALL_TIME_STATS;
     default:
@@ -1689,6 +1696,7 @@ void SettingsActivity::toggleCurrentSetting() {
       case SettingAction::SystemAdvanced:
       case SettingAction::SystemFilesCache:
       case SettingAction::SystemReadingStats:
+      case SettingAction::SystemShelf:
       case SettingAction::SystemGlobalStats:
       case SettingAction::DisplaySleepScreen:
       case SettingAction::DisplayFrontlight:

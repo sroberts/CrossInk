@@ -2,7 +2,8 @@
 
 ### Added
 
-- Turn on `Shelf Deliveries` for an OPDS server, on the reader or in the web portal, then use `Settings > System > Check Shelf Now` to fetch the books a Shelf server has queued for you. They are saved to `/Shelf`, and Shelf stops offering each one once it is saved. Up to five books arrive per check; the rest wait for the next one.
+- Turn on `Shelf Deliveries` for an OPDS server, on the reader or in the web portal, then use `Settings > System > Shelf > Check Shelf Now` to fetch the books a Shelf server has queued for you. They are saved to `/Shelf`, and Shelf stops offering each one once it is saved. Up to five books arrive per check; the rest wait for the next one.
+- On X4 Pro and Sticky, turn on `Settings > System > Shelf > Check In Automatically` and the reader wakes on a timer, every hour by default, to fetch from Shelf over your last-connected Wi-Fi network without changing the screen. Optionally add a morning check at 5-9 AM, and skip check-ins below a battery level (20% by default). The next time you wake the reader, it tells you how many books arrived. Check Shelf Now has moved into the same `Shelf` menu.
 
 ## [v2.0.0] - 2026-11-24
 

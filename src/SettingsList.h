@@ -1139,7 +1139,7 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
   systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SYNC_SERVER, SettingAction::KOReaderSync));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_SHELF, SettingAction::CheckShelf));
+  systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SHELF, SettingAction::SystemShelf));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_PLUGINS, SettingAction::Plugins));
 #if !FREEINK_DEVICE_PICCO
   // Picco retains the vendor recovery slot and has no spare application slot.
@@ -1208,6 +1208,19 @@ inline std::vector<SettingInfo> buildSystemReadingStatsSettingsList(const std::v
   if (!SETTINGS.shouldTrackReadingStats()) return settings;
   settings.push_back(SettingInfo::Submenu(StrId::STR_ALL_TIME_STATS, SettingAction::SystemGlobalStats));
   addSettingByName(settings, allSettings, StrId::STR_IDLE_TIME_THRESHOLD);
+  return settings;
+}
+
+inline std::vector<SettingInfo> buildSystemShelfSettingsList(const std::vector<SettingInfo>& allSettings) {
+  std::vector<SettingInfo> settings;
+  settings.reserve(5);
+  settings.push_back(SettingInfo::Action(StrId::STR_CHECK_SHELF, SettingAction::CheckShelf));
+  // Registered only on CROSSINK_APP_CAP_TIMED_WAKE boards; absent elsewhere.
+  addSettingByName(settings, allSettings, StrId::STR_SHELF_SCHEDULED_CHECK_IN);
+  if (!SETTINGS.shelfCheckIn) return settings;
+  addSettingByName(settings, allSettings, StrId::STR_SHELF_CHECK_EVERY);
+  if (halClock.isAvailable()) addSettingByName(settings, allSettings, StrId::STR_SHELF_MORNING_CHECK);
+  addSettingByName(settings, allSettings, StrId::STR_SHELF_MIN_BATTERY);
   return settings;
 }
 

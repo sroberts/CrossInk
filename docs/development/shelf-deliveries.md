@@ -1,7 +1,8 @@
 # Design: Shelf Deliveries and Scheduled Check-In
 
 Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phase 2 (manual check-in) implemented on
-CrossInk branch `feat/shelf-check-in`; Phases 3-6 not started. Spans this repo and `sroberts/shelf`.
+CrossInk branch `feat/shelf-check-in`; Phase 3 (scheduled check-in) implemented on `feat/shelf-timed-check-in`, not
+yet measured on hardware; Phases 4-6 not started. Spans this repo and `sroberts/shelf`.
 
 ## Goal
 
@@ -189,7 +190,7 @@ it has never heard of becomes an orphan, and the same book gets uploaded again e
 
 - New fields in `CrossPointSettings`, persisted as usual. Each one also needs its Settings UI row (`SettingsList`)
   and `tr(STR_*)` strings in `lib/I18n/translations/english.yaml`.
-- Location: **Settings > System > Shelf Check-In**.
+- Location: **Settings > System > Shelf** (as built; see Phase 3 below).
 
 | Setting | Values | Default |
 | --- | --- | --- |
@@ -309,8 +310,8 @@ A plain function module, not an Activity: nothing is shown, and there is no rend
 
 ### Manual "Check Shelf now" (Phase 2, all devices) — implemented
 
-- **Settings > System > Check Shelf Now** reboots into the minimal network boot (`NetworkBootTarget::SHELF_CHECKIN`)
-  and opens `ShelfCheckInActivity` (`src/activities/network/`). If no server has Shelf Deliveries on, it says so
+- **Settings > System > Shelf > Check Shelf Now** (moved into the Shelf submenu in Phase 3) reboots into the
+  minimal network boot (`NetworkBootTarget::SHELF_CHECKIN`) and opens `ShelfCheckInActivity` (`src/activities/network/`). If no server has Shelf Deliveries on, it says so
   before asking for Wi-Fi. Otherwise it joins Wi-Fi through the usual `WifiSelectionActivity`, then shows
   "Checking Shelf...", "Downloading N of M", and a result line. Back cancels between and during downloads.
 - `ShelfCheckIn::run(server, callbacks)` (`src/network/ShelfCheckIn.{h,cpp}`) does steps 3-5 above and is what the
@@ -322,6 +323,47 @@ A plain function module, not an Activity: nothing is shown, and there is no rend
   Basic credentials go with it only when it is on the catalog's own origin.
 - **Deferred to Phase 3:** the UI-free `WifiConnect` helper (the manual path reuses `WifiSelectionActivity`),
   `shelf_checkin.json` and the Home toast (the manual screen shows the result itself), and a Quick Action.
+
+### Scheduled check-in (Phase 3, X4 Pro and Sticky) — implemented
+
+What shipped, and where it differs from the plan above:
+
+- **Capability.** `CROSSINK_APP_CAP_TIMED_WAKE` (`include/AppCapabilities.h`) is 1 for X4 Pro and Sticky firmware,
+  0 elsewhere and in every simulator profile. All timer code compiles out on the C3.
+- **Settings** live under **Settings > System > Shelf**, next to Check Shelf Now: Check In Automatically, Check
+  Every (15 min to 4 h, default 1 h), Morning Check (Off or 5-9 AM local, on the hour; shown only with an RTC), and
+  Skip Below Battery (Never/10/20/30%, default 20%). Tables: `src/util/ShelfCheckInSchedule.h`.
+  - **Network:** the last-connected saved network (`WIFI_STORE.getLastConnectedSsid()`), not a separate setting.
+    It never falls back to another network.
+  - **Server:** the first OPDS server with Shelf Deliveries on (Phase 2), not a separate setting.
+- **Timer.** `HalPowerManager::setTimerWakeIn(seconds)` stores a deadline in `RTC_NOINIT` memory against
+  `esp_rtc_get_time_us()`. Every `startDeepSleep()` arms the remaining time next to the power-button source, so a
+  sleep that never recomputes it (a rejected power-button wake) still wakes on time. A power-on reset clears it;
+  the delay is capped at 24 h against a corrupted deadline.
+- **Next wake.** `ShelfCheckInSchedule::secondsUntilNext()` is pure and native-tested. The interval counts from the
+  last attempt (kept in `RTC_NOINIT`, system-clock seconds); the morning time needs `trustedtime::trustedNow()`.
+  The result is clamped to [60 s, interval]. A morning time within 10 min after an attempt is ignored, so a timer
+  that fires a few seconds early cannot check in twice. Every timer wake counts as an attempt, including skips for
+  low battery or missing setup, so nothing can fall into a one-minute wake loop.
+- **Boot path.** `HalGPIO::WakeupReason::Timer` (deep-sleep reset + timer cause). On it, `setup()` skips
+  `display.startBegin()`, loads SD, settings and state as usual, then `runTimedCheckInAndSleep()`:
+  `ShelfScheduledCheckIn::runHeadless()`, re-save the library-scan token, record the battery log Sleep row, shut SD
+  down, sleep the tilt sensor, re-arm, sleep. The battery log's Wake row carries route `Timer`, which stands in
+  for the planned `CheckIn` event.
+- **Wi-Fi.** `WifiConnect::connectSaved()` (`src/network/WifiConnect.{h,cpp}`) repeats the radio setup of
+  `WifiSelectionActivity::attemptConnection()` with a 15 s timeout. `WifiSelectionActivity` itself was not moved
+  onto it yet.
+- **Power button.** Polled (`gpio.isPowerButtonPhysicallyPressed()`) during the join and between and during
+  downloads. A press stops the check-in, shuts SD down, arms a one-shot RTC token (`UsbSleepWakeToken`) and
+  restarts; the next boot treats it as a verified power-button wake.
+- **Failures.** SD fails to mount on a timer wake: sleep and retry in an hour (the schedule is on the card). SD
+  fails to shut down after a check-in: boot normally rather than cut power on an unflushed card.
+- **Surfacing.** Instead of `shelf_checkin.json` and a Home toast, the count of books saved while asleep is kept in
+  `RTC_NOINIT` and shown once on the next real wake through the existing pending-alert screen ("2 new from Shelf /
+  Saved to the Shelf folder."). A silent restart keeps the count; power-off loses it, but the books are already in
+  the library. This adds no SD writes per check-in.
+- **Not done:** the power measurement below, and a simulator smoke test for the headless path (deep sleep is a
+  no-op there, and the capability is off).
 
 ---
 
@@ -344,7 +386,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | --- | --- | --- | --- |
 | 1 | shelf | `deliveries` table, `/opds/deliveries` feed and download, ack endpoint, `shelf deliver` CLI + REST + MCP | `curl -u reader:pw .../opds/deliveries`; Go tests incl. a `firmware_test.go` parity case |
 | 2 | CrossInk | `ShelfCheckIn` module, per-server Shelf Deliveries toggle, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
-| 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, status file, Home toast | X4 Pro serial log over a few hours; power meter |
+| 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, new-books alert (implemented) | X4 Pro serial log over a few hours; power meter |
 | 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files | `shelf sync --dry-run` shows no duplicate after a delivery |
 | 5 | shelf | Morning brief job + richer `SimpleBook` | Brief appears in the feed at the configured time |
 | 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |

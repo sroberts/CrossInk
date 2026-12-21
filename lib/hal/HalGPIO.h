@@ -147,7 +147,8 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+#if (FREEINK_DEVICE_PICCO || CROSSINK_APP_CAP_TIMED_WAKE) && !defined(SIMULATOR)
+  // Raw pin level. Picco boot routing; headless timer check-ins poll it to wake.
   bool isPowerButtonPhysicallyPressed() const { return inputMgr.isPowerButtonPhysicallyPressed(); }
 #endif
 
@@ -171,7 +172,8 @@ class HalGPIO {
   // Returns true once per edge (plug or unplug) since the last update()
   bool wasUsbStateChanged() const;
 
-  enum class WakeupReason { PowerButton, AfterFlash, AfterUSBPower, Other };
+  // Timer: the deep-sleep RTC timer armed by HalPowerManager::setTimerWakeIn().
+  enum class WakeupReason { PowerButton, AfterFlash, AfterUSBPower, Timer, Other };
 
   WakeupReason getWakeupReason() const;
 
