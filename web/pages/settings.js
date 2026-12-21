@@ -680,6 +680,12 @@ let allSettings = [];
           '<span class="toggle-slider"></span></label></span>' +
       '</div>' +
       '<div class="setting-row">' +
+        '<label class="setting-name" for="opds-shelf-' + id + '">Shelf Deliveries</label>' +
+        '<span class="setting-control"><label class="toggle-switch">' +
+          '<input type="checkbox" id="opds-shelf-' + id + '"' + (srv.shelfDeliveries ? ' checked' : '') + '>' +
+          '<span class="toggle-slider"></span></label></span>' +
+      '</div>' +
+      '<div class="setting-row">' +
         '<label class="setting-name" for="opds-folder-mode-' + id + '">Download Folder</label>' +
         '<span class="setting-control"><select id="opds-folder-mode-' + id + '" onchange="updateOpdsDestinations()">' +
           '<option value="default"' + (opdsFolderMode(srv.downloadFolder) === 'default' ? ' selected' : '') + '>Use default</option>' +
@@ -751,6 +757,7 @@ let allSettings = [];
       username: document.getElementById('opds-user-' + id).value,
       filenameFormat: document.getElementById('opds-filename-' + id).value,
       useServerFilename: document.getElementById('opds-server-filename-' + id).checked,
+      shelfDeliveries: document.getElementById('opds-shelf-' + id).checked,
     };
     const mode = document.getElementById('opds-folder-mode-' + id).value;
     const folder = document.getElementById('opds-folder-' + id).value.trim();

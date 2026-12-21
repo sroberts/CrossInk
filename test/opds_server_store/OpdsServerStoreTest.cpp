@@ -96,6 +96,39 @@ TEST(OpdsServerStoreTest, FilenamePartialUpdatesPreserveBothOptionsAndMigrateLeg
   }
 }
 
+TEST(OpdsServerStoreTest, ShelfDeliveriesRoundTripsAndDefaultsOff) {
+  Storage.reset();
+  Storage.put(OpdsServerStore::getFilePath(),
+              R"({"servers":[{"name":"Old"},{"name":"Shelf","shelfDeliveries":true}]})");
+  auto& store = OPDS_STORE;
+  store.release();
+  ASSERT_TRUE(store.loadFromFile());
+  ASSERT_EQ(store.getCount(), 2u);
+  EXPECT_FALSE(store.getServer(0)->shelfDeliveries);
+  EXPECT_TRUE(store.getServer(1)->shelfDeliveries);
+  ASSERT_TRUE(store.saveToFile());
+  store.release();
+  ASSERT_TRUE(store.loadFromFile());
+  EXPECT_FALSE(store.getServer(0)->shelfDeliveries);
+  EXPECT_TRUE(store.getServer(1)->shelfDeliveries);
+
+  // A web update that leaves the field out keeps the stored value.
+  OpdsServer server = *store.getServer(1);
+  JsonDocument doc;
+  deserializeJson(doc, R"({"name":"Shelf"})");
+  EXPECT_TRUE(applyOpdsShelfDeliveries(doc.as<JsonVariantConst>(), server));
+  EXPECT_TRUE(server.shelfDeliveries);
+  deserializeJson(doc, R"({"shelfDeliveries":false})");
+  EXPECT_TRUE(applyOpdsShelfDeliveries(doc.as<JsonVariantConst>(), server));
+  EXPECT_FALSE(server.shelfDeliveries);
+  for (const char* json : {R"({"shelfDeliveries":1})", R"({"shelfDeliveries":"true"})"}) {
+    server.shelfDeliveries = true;
+    deserializeJson(doc, json);
+    EXPECT_FALSE(applyOpdsShelfDeliveries(doc.as<JsonVariantConst>(), server)) << json;
+    EXPECT_TRUE(server.shelfDeliveries) << json;
+  }
+}
+
 TEST(OpdsServerStoreTest, DownloadFoldersRoundTripAndOldServersInheritLiveDefault) {
   Storage.reset();
   Storage.put(

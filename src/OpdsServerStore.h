@@ -24,7 +24,13 @@ struct OpdsServer {
   OpdsFilenameFormat filenameFormat = OpdsFilenameFormat::AUTHOR_TITLE;
   std::string downloadFolder;  // Empty: shared default; '/': SD root
   bool useServerFilename = false;
+  // Shelf deliveries: this server is a Shelf catalog, and "Check Shelf now"
+  // fetches its /deliveries feed and confirms each saved book.
+  bool shelfDeliveries = false;
 };
+
+// A missing field preserves the caller's current value (older web clients).
+bool applyOpdsShelfDeliveries(JsonVariantConst object, OpdsServer& server);
 
 // Missing fields preserve current values; legacy server_filename enables the toggle.
 bool applyOpdsFilenameSettings(JsonVariantConst object, OpdsServer& server);

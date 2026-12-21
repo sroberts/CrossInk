@@ -1,6 +1,7 @@
 # Design: Shelf Deliveries and Scheduled Check-In
 
-Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phases 2-6 not started. Spans this repo and `sroberts/shelf`.
+Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phase 2 (manual check-in) implemented on
+CrossInk branch `feat/shelf-check-in`; Phases 3-6 not started. Spans this repo and `sroberts/shelf`.
 
 ## Goal
 
@@ -195,11 +196,12 @@ it has never heard of becomes an orphan, and the same book gets uploaded again e
 | Check-in | Off / On | Off |
 | Interval | 15 min, 30 min, 1 h, 2 h, 4 h | 1 h |
 | Network | one of the saved SSIDs (`WifiCredentialStore`, max 8) | last connected |
-| Server | one of the saved OPDS servers (`OpdsServerStore`) | — |
 | Morning check | Off / HH:MM local | Off |
 | Skip below battery | Off, 10%, 20%, 30% | 20% |
 
-- Store the server by URL, not by index; indices shift when servers are removed.
+- The server is not a setting here. Each OPDS server has a **Shelf Deliveries** toggle (`OpdsServer::shelfDeliveries`,
+  on the device and in the web portal), and check-in uses the first server that has it on. This avoids storing an
+  index that shifts when servers are removed, and keeps the credentials in one place. (Phase 2.)
 - The feed URL is `<server root>/deliveries`, a fixed convention shared with Shelf. Discovering it from the root
   feed would cost one extra request on every check-in.
 
@@ -285,7 +287,7 @@ A plain function module, not an Activity: nothing is shown, and there is no rend
      - last result code
      - the paths of new items not yet seen (bounded to 8)
    - Wi-Fi off.
-   - Before the index refresh, send `POST <server root>/deliveries/<id>/ack` for each item that validated and was
+   - Before the index refresh, send `POST .../deliveries/<id>/ack` for each item that validated and was
      saved, or that already existed. A failed ack is only logged; the item comes back in the next feed, hits
      `FILE_EXISTS`, and is acknowledged then.
 
@@ -305,15 +307,21 @@ A plain function module, not an Activity: nothing is shown, and there is no rend
   display and font init on every check-in, which costs power, and partial refreshes would wear on the retained
   sleep image.
 
-### Manual "Check Shelf now" (Phase 2, all devices)
+### Manual "Check Shelf now" (Phase 2, all devices) — implemented
 
-- A Settings action and a Quick Action.
-- It launches a small `ShelfCheckInActivity` that runs the same `ShelfCheckIn` steps with a status line, using the
-  usual network boot.
-- Add `NetworkBootTarget::SHELF_CHECKIN` in `src/SilentRestart.h`, so the C3 starts from the minimal network boot
-  like OPDS does.
-- This proves the protocol end to end before any sleep and wake work, and it is the only path X3/X4 get until
-  Phase 6.
+- **Settings > System > Check Shelf Now** reboots into the minimal network boot (`NetworkBootTarget::SHELF_CHECKIN`)
+  and opens `ShelfCheckInActivity` (`src/activities/network/`). If no server has Shelf Deliveries on, it says so
+  before asking for Wi-Fi. Otherwise it joins Wi-Fi through the usual `WifiSelectionActivity`, then shows
+  "Checking Shelf...", "Downloading N of M", and a result line. Back cancels between and during downloads.
+- `ShelfCheckIn::run(server, callbacks)` (`src/network/ShelfCheckIn.{h,cpp}`) does steps 3-5 above and is what the
+  headless path will call in Phase 3. It skips, and never downloads, an entry whose id is not
+  `urn:shelf:delivery:<n>` or whose link is not `.../<n>.epub`: an item that can never be acknowledged would
+  otherwise be fetched on every check-in.
+- **Ack URL.** Derived from the download URL (`.../<n>.epub` becomes `.../<n>/ack`, `src/util/ShelfDeliveryUrls.h`)
+  rather than from the server root, so it stays right behind a proxy that mounts Shelf under a path prefix.
+  Basic credentials go with it only when it is on the catalog's own origin.
+- **Deferred to Phase 3:** the UI-free `WifiConnect` helper (the manual path reuses `WifiSelectionActivity`),
+  `shelf_checkin.json` and the Home toast (the manual screen shows the result itself), and a Quick Action.
 
 ---
 
@@ -335,8 +343,8 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | # | Repo | Deliverable | Verifiable by |
 | --- | --- | --- | --- |
 | 1 | shelf | `deliveries` table, `/opds/deliveries` feed and download, ack endpoint, `shelf deliver` CLI + REST + MCP | `curl -u reader:pw .../opds/deliveries`; Go tests incl. a `firmware_test.go` parity case |
-| 2 | CrossInk | `WifiConnect` helper, `ShelfCheckIn` module, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
-| 3 | CrossInk | `WakeupReason::Timer`, timer arming, headless boot path, settings, Home toast | X4 Pro serial log over a few hours; power meter |
+| 2 | CrossInk | `ShelfCheckIn` module, per-server Shelf Deliveries toggle, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
+| 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, status file, Home toast | X4 Pro serial log over a few hours; power meter |
 | 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files | `shelf sync --dry-run` shows no duplicate after a delivery |
 | 5 | shelf | Morning brief job + richer `SimpleBook` | Brief appears in the feed at the configured time |
 | 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |

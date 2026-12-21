@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- Turn on `Shelf Deliveries` for an OPDS server, on the reader or in the web portal, then use `Settings > System > Check Shelf Now` to fetch the books a Shelf server has queued for you. They are saved to `/Shelf`, and Shelf stops offering each one once it is saved. Up to five books arrive per check; the rest wait for the next one.
+
 ## [v2.0.0] - 2026-11-24
 
 ### Added
