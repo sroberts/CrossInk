@@ -145,6 +145,18 @@ CREATE TABLE IF NOT EXISTS deliveries (
 - After each scan or import (`svc.OnImport` / `poller.OnImport`), enqueue any member not yet in `deliveries`.
 - A query shelf such as `series:Mail` then forwards newsletters to the reader without new code.
 
+**As built:**
+
+- Set it with `shelf shelf deliver-to SHELF ACCOUNT` (or `--off`), `--deliver-to` on `shelf shelf create`, or
+  `deliver_to` in `shelves.toml`. The index stores it in a new `shelves.deliver_to` column (schema v4, migrated in
+  place).
+- `Service.AutoDeliver` uses a new `EnqueueNewDelivery`, which inserts only if the book was never queued for that
+  account. The manual `EnqueueDelivery` resends a confirmed book, which a pass after every scan would turn into a
+  loop. A book the reader confirmed and then deleted stays deleted.
+- `shelf serve` runs it after the start-up scan, on every import, and every 15 minutes. The timer catches query
+  shelves whose membership changed through a metadata or genre edit, and CLI edits made from another process.
+- Skipped: books that aren't EPUB, and books a sync already put on a device whose `reader_account` is that account.
+
 ### Keeping `shelf sync` from duplicating deliveries (Phase 4)
 
 The planner matches only by manifest path or exact device path (`internal/sync/plan.go:375-403`). A delivered file
@@ -158,6 +170,27 @@ it has never heard of becomes an orphan, and the same book gets uploaded again e
 - `/Shelf` is the same folder as Shelf's own on-device state directory `/shelf` (`internal/sync/manifest.go:228-230`),
   because FAT32 ignores case. Books sit beside `device.json` and `manifest.json`, which is harmless. The planner must
   not count delivered books there as orphans, and the manifest pinning above is what prevents that.
+
+**As built, the pinning happens at sync time, not at ack time.** There are two reasons:
+
+1. The firmware cleans the offered name itself (`StringUtils::sanitizeFilename`, which can shorten it), so Shelf
+   can't predict the exact path.
+2. Writing the manifest from the ack handler would race a running sync, which saves the whole manifest when it
+   finishes.
+
+How it works instead:
+
+- Every sync path (`shelf sync`, the web/MCP sync, and the TUI) calls `syncrun.PinDeliveries`. When the device has
+  a `reader_account`, it reads that account's confirmed deliveries and lists `/Shelf`.
+- `sync.PinDelivered` matches each book by the offered name, ignoring case. Failing that, it accepts the only
+  `.epub` there of exactly the book's size; with two candidates it doesn't guess.
+- A match gets a manifest entry marked `delivered`.
+- Only pinned paths are added to the planner's device map, so nothing else under `/Shelf` (including
+  `manifest.json`) can be reported as an orphan or pruned.
+- The planner compares a delivered entry against the library file's hash rather than the optimized bytes, so an
+  optimizing device doesn't re-upload it.
+- The planner never warns about or prunes a delivered entry that isn't on the shelf being synced.
+- A pinned delivery whose file has disappeared from the card is forgotten.
 
 ### Morning brief (Phase 5)
 
@@ -387,7 +420,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | 1 | shelf | `deliveries` table, `/opds/deliveries` feed and download, ack endpoint, `shelf deliver` CLI + REST + MCP | `curl -u reader:pw .../opds/deliveries`; Go tests incl. a `firmware_test.go` parity case |
 | 2 | CrossInk | `ShelfCheckIn` module, per-server Shelf Deliveries toggle, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
 | 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, new-books alert (implemented) | X4 Pro serial log over a few hours; power meter |
-| 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files | `shelf sync --dry-run` shows no duplicate after a delivery |
+| 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files (implemented) | `shelf sync --dry-run` shows no duplicate after a delivery |
 | 5 | shelf | Morning brief job + richer `SimpleBook` | Brief appears in the feed at the configured time |
 | 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |
 
