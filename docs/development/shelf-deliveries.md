@@ -206,6 +206,33 @@ How it works instead:
 - Import it to `Briefs/{date}`, then enqueue with `source='brief'`.
 - Schedule the reader's morning check-in for a little after the brief job (see the next section).
 
+**As built:**
+
+- **Configuration:** `[brief]` in Shelf's `config.toml`:
+  - `time` ("HH:MM"; unset means off)
+  - `timezone` (IANA name; default is the server's zone)
+  - `account` (default is `[kosync] user`, or the only account)
+  - `title`
+  - `lookback` (default 24h)
+- **Code:** it lives in Shelf's `internal/brief`. `shelf serve` runs it, and `shelf brief` builds one by hand.
+- **Sources:** mail books, found by their `urn:shelf:mail:` identifier, imported within the lookback, oldest first,
+  up to 40.
+- **Layout:** each issue is a section with its title, its sender, and the summary written when it was imported.
+  An issue without a summary gets the start of its text instead.
+  - With an LLM configured, one `Chat` call writes an opening overview. Without one, or if it fails, the brief
+    opens with a count of the issues.
+  - `SimpleBook` gained `Sections`, which become `h2` headings with nested table-of-contents entries. A book
+    without sections builds exactly as before.
+- **No links:** the brief doesn't link to the issues, because a link to another EPUB on the card isn't something
+  the reader follows. Each section says the full issue is in the library.
+- **Storage:** briefs are imported to `Briefs/` (series `Briefs`) with identifier `urn:shelf:brief:YYYY-MM-DD`,
+  one per local day, and queued with source `brief`.
+  - A day with no mail builds nothing.
+  - A restart within 4 h after the brief time builds that day's brief late; a later restart skips it.
+- **Feeds:** configured feeds are not a source yet.
+- **Reader setting:** set the reader's Morning Check to the hour after `[brief] time`. With `time = "05:30"`, a
+  6 AM Morning Check finds it waiting.
+
 ---
 
 ## CrossInk Side
@@ -421,7 +448,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | 2 | CrossInk | `ShelfCheckIn` module, per-server Shelf Deliveries toggle, manual "Check Shelf now" | Simulator smoke test against a local `shelf serve`; device: queue a book, run the action |
 | 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, new-books alert (implemented) | X4 Pro serial log over a few hours; power meter |
 | 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files (implemented) | `shelf sync --dry-run` shows no duplicate after a delivery |
-| 5 | shelf | Morning brief job + richer `SimpleBook` | Brief appears in the feed at the configured time |
+| 5 | shelf | Morning brief job + richer `SimpleBook` (implemented) | Brief appears in the feed at the configured time |
 | 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |
 
 ## Testing
