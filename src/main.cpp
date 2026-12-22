@@ -38,7 +38,7 @@
 #if FREEINK_DEVICE_PICCO
 #include "util/SlideSwitchToggle.h"
 #endif
-#if FREEINK_DEVICE_PICCO || CROSSINK_APP_CAP_TIMED_WAKE
+#if FREEINK_DEVICE_PICCO || CROSSINK_APP_CAP_AUTO_CHECK_IN
 #include "util/UsbSleepWakeToken.h"
 #endif
 
@@ -126,6 +126,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "components/icons/tablerFilledIcons.h"
 #include "fontIds.h"
 #include "network/ShelfScheduledCheckIn.h"
+#include "network/ShelfSleepCheckIn.h"
 #include "network/UsbSerialFileTransfer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/PluginBundle.h"
@@ -373,10 +374,15 @@ RTC_NOINIT_ATTR uint32_t silentReaderPageBuildMagic;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildBookHash;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildPackedTarget;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildFlags;
-#if CROSSINK_APP_CAP_TIMED_WAKE
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
 // Power pressed during a headless Shelf check-in: restart into a normal
 // power-button wake (the GPIO wake source is not armed while awake).
 RTC_NOINIT_ATTR UsbSleepWakeToken shelfCheckInWakeToken;
+#endif
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+// A Shelf check-in is due on the way to sleep: restart into a display-less
+// boot that checks in and then powers off.
+RTC_NOINIT_ATTR UsbSleepWakeToken shelfSleepCheckInToken;
 #endif
 #if FREEINK_DEVICE_PICCO
 RTC_NOINIT_ATTR UsbSleepWakeToken piccoUsbWakeToken;
@@ -1283,6 +1289,30 @@ static void runTimedCheckInAndSleep() {
 }
 #endif
 
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+// Restarted on the way to sleep (see enterDeepSleep()): SD and settings are
+// up, the display is not, and the panel still shows the sleep screen. Check in
+// with Shelf, then power off as the sleep would have.
+static void runSleepCheckInAndPowerOff() {
+  const auto outcome = ShelfSleepCheckIn::runForSleep();
+  BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
+  const bool storageStopped = Storage.shutdown();
+  if (outcome == ShelfSleepCheckIn::Outcome::Interrupted || !storageStopped) {
+    if (storageStopped) {
+      LOG_INF("SHELF", "Power pressed during check-in; waking");
+    } else {
+      LOG_ERR("SHELF", "SD shutdown failed after check-in; booting normally");
+    }
+    shelfCheckInWakeToken.arm();
+    ESP.restart();
+    return;
+  }
+  putTiltSensorToSleepForDeepSleep();
+  LOG_DBG("MAIN", "Entering deep sleep after check-in");
+  powerManager.startDeepSleep(gpio);
+}
+#endif
+
 void enterDeepSleep(bool fromTimeout) {
 #ifndef SIMULATOR
   gpio.stopButtonCapture();
@@ -1322,6 +1352,10 @@ void enterDeepSleep(bool fromTimeout) {
     }
   }
 
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+  // Decide while SD is up: the OPDS and Wi-Fi stores load from it.
+  const bool checkInBeforePowerOff = ShelfSleepCheckIn::dueOnSleep();
+#endif
   // Last chance to sample: startDeepSleep() cuts the SD rail on X3, so nothing
   // can be written again until the next wake.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
@@ -1375,6 +1409,16 @@ void enterDeepSleep(bool fromTimeout) {
     // A short press may already be released after display shutdown. Preserve
     // the accepted wake through reset instead of depending on its GPIO level.
     piccoUsbWakeToken.arm();
+    ESP.restart();
+    return;
+  }
+#endif
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+  if (checkInBeforePowerOff) {
+    // The sleep screen is drawn and the display asleep. Restart with a fresh
+    // heap for TLS; the next boot checks in and powers off without the display.
+    LOG_INF("SHELF", "Check-in due; restarting to check in before power-off");
+    shelfSleepCheckInToken.arm();
     ESP.restart();
     return;
   }
@@ -1447,10 +1491,15 @@ void setup() {
 #else
   constexpr bool usbSleepWake = false;
 #endif
-#if CROSSINK_APP_CAP_TIMED_WAKE
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
   const bool checkInWake = shelfCheckInWakeToken.consume(rawResetReason == ESP_RST_SW);
 #else
   constexpr bool checkInWake = false;
+#endif
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+  const bool sleepCheckInBoot = shelfSleepCheckInToken.consume(rawResetReason == ESP_RST_SW);
+#else
+  constexpr bool sleepCheckInBoot = false;
 #endif
   if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP)) library::restoreLibraryIndexAfterSleep();
 
@@ -1647,6 +1696,7 @@ void setup() {
 #else
   constexpr bool timerWake = false;
 #endif
+  if (sleepCheckInBoot) LOG_INF("BOOT", "Sleep check-in route: headless Shelf check-in");
 
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
@@ -1660,6 +1710,12 @@ void setup() {
       return;
     }
 #endif
+    if (sleepCheckInBoot) {
+      // The reader was on its way to sleep: finish that instead of showing an error.
+      LOG_ERR("SHELF", "SD unavailable for the sleep check-in; powering off");
+      powerManager.startDeepSleep(gpio);
+      return;
+    }
     auto description = StrId::STR_SD_START_FAILED;
 #ifndef SIMULATOR
     switch (Storage.startupError()) {
@@ -1681,8 +1737,8 @@ void setup() {
   }
   if (!FilePublication::recoverAtBoot()) LOG_ERR("MAIN", "Interrupted SD transfer needs recovery");
   logBootHeap("storage ready");
-  // A timer wake never draws: the panel keeps showing the sleep screen.
-  if (!timerWake) display.startBegin();
+  // A headless check-in never draws: the panel keeps showing the sleep screen.
+  if (!timerWake && !sleepCheckInBoot) display.startBegin();
 
   HalSystem::checkPanic();
 
@@ -1711,14 +1767,32 @@ void setup() {
     return;
   }
 #endif
+#if CROSSINK_APP_CAP_SLEEP_CHECK_IN
+  if (sleepCheckInBoot) {
+    runSleepCheckInAndPowerOff();
+    return;
+  }
+  // The display has not started, so the panel still shows the sleep screen
+  // while this runs. A check-in that was interrupted to wake does not retry.
+  if (wakeupReason == HalGPIO::WakeupReason::PowerButton && !isSilentReboot && !checkInWake && !recoveryFirmwareMode &&
+      ShelfSleepCheckIn::dueOnWake()) {
+    ShelfSleepCheckIn::runForWake();
+  }
+#endif
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   I18N.begin(SETTINGS.languageCode, SETTINGS.languageCacheGeneration);
   HyphenationPackStore::begin();
-#if CROSSINK_APP_CAP_TIMED_WAKE
-  // Announce books a scheduled check-in saved while asleep, once, on a real
-  // wake. A silent restart (e.g. into a network screen) keeps the count.
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
+  // Announce books an automatic check-in saved while asleep (or just now, on
+  // wake), once, on a real wake. A silent restart (e.g. into a network screen)
+  // keeps the count.
   if (!isSilentReboot) {
-    if (const uint8_t unseen = ShelfScheduledCheckIn::takeUnseen()) {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+    const uint8_t unseen = ShelfScheduledCheckIn::takeUnseen();
+#else
+    const uint8_t unseen = ShelfSleepCheckIn::takeUnseen();
+#endif
+    if (unseen) {
       snprintf(APP_STATE.pendingAlertTitle, sizeof(APP_STATE.pendingAlertTitle), "%s", tr(STR_SHELF_DELIVERIES));
       char count[64];
       snprintf(count, sizeof(count), tr(STR_SHELF_RECEIVED_FORMAT), static_cast<unsigned>(unseen));

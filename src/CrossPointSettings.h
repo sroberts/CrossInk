@@ -692,11 +692,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t moveFinishedToReadFolder = 0;
   // Automatically write a dated global reading-stats backup before sleep when an RTC is available (0 = off, 1 = on).
   uint8_t autoBackupStats = 1;
-  // Scheduled Shelf check-in (CROSSINK_APP_CAP_TIMED_WAKE boards only). Values
-  // index the tables in util/ShelfCheckInSchedule.h.
-  uint8_t shelfCheckIn = 0;            // 0 = off, 1 = wake on a timer and check in
+  // Automatic Shelf check-in (CROSSINK_APP_CAP_AUTO_CHECK_IN boards only). Values
+  // index the tables in util/ShelfCheckInSchedule.h. Timer-wake boards wake to
+  // check in; the C3 checks in on the way to sleep and on wake instead.
+  uint8_t shelfCheckIn = 0;            // 0 = off, 1 = check in automatically
   uint8_t shelfCheckInInterval = 2;    // 15 min, 30 min, 1 h, 2 h, 4 h
-  uint8_t shelfMorningCheck = 0;       // off, 5, 6, 7, 8, 9 AM local
+  uint8_t shelfMorningCheck = 0;       // off, 5, 6, 7, 8, 9 AM local (timer-wake boards only)
   uint8_t shelfCheckInMinBattery = 2;  // never, 10%, 20%, 30%
   // Idle threshold for reading stats, stored in 10-second units to fit uint8_t.
   uint8_t readingIdleTimeThresholdUnits = 30;

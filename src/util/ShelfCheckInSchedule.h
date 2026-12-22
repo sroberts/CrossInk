@@ -81,4 +81,30 @@ constexpr uint32_t secondsUntilNext(const Inputs& in) {
   return next;
 }
 
+// Opportunistic check-ins, for boards that power off in sleep (X3/X4) and so
+// cannot wake on a timer: the reader checks in on the way to sleep and on a
+// power-button wake instead, at most once per interval.
+enum class Trigger : uint8_t { Sleep, Wake };
+
+struct DueInputs {
+  Trigger trigger = Trigger::Sleep;
+  // A battery-backed clock kept time while the reader was off. Without one the
+  // reader cannot tell how long it slept.
+  bool clockKeptTime = false;
+  bool hasLastAttempt = false;
+  int64_t nowUtc = 0;
+  int64_t lastAttemptUtc = 0;
+  uint32_t interval = kIntervalSeconds[kDefaultInterval];
+};
+
+// Without a clock that kept time, every sleep checks in (it may be a long
+// one) and a wake never does (the sleep just before it already checked). With
+// one, either trigger checks in once the interval has passed. A clock that
+// reads earlier than the last attempt has been reset, so it counts as due.
+constexpr bool isDue(const DueInputs& in) {
+  if (!in.clockKeptTime) return in.trigger == Trigger::Sleep;
+  if (!in.hasLastAttempt || in.nowUtc < in.lastAttemptUtc) return true;
+  return in.nowUtc - in.lastAttemptUtc >= static_cast<int64_t>(in.interval);
+}
+
 }  // namespace ShelfCheckInSchedule

@@ -6,7 +6,6 @@
 
 #include <Arduino.h>
 #include <HalGPIO.h>
-#include <HalPowerManager.h>
 #include <Logging.h>
 #include <TrustedTime.h>
 #include <esp_attr.h>
@@ -14,13 +13,9 @@
 #include <algorithm>
 #include <climits>
 #include <ctime>
-#include <string>
 
 #include "CrossPointSettings.h"
-#include "OpdsServerStore.h"
-#include "WifiCredentialStore.h"
-#include "network/ShelfCheckIn.h"
-#include "network/WifiConnect.h"
+#include "network/ShelfHeadlessCheckIn.h"
 #include "util/ShelfCheckInSchedule.h"
 
 namespace ShelfScheduledCheckIn {
@@ -78,42 +73,22 @@ Outcome runHeadless() {
   // Every timer wake counts as an attempt, skipped or not: a low battery or a
   // network out of range then waits a full interval, never the one-minute floor.
   state().lastAttempt = time(nullptr);
-  const OpdsServer* server = ShelfCheckIn::findServer();
-  if (!server) {
-    LOG_INF("SHELF", "Scheduled check-in: no OPDS server has Shelf deliveries on");
-    return Outcome::Skipped;
-  }
-  const uint8_t minBattery = ShelfCheckInSchedule::minBatteryPercent(SETTINGS.shelfCheckInMinBattery);
-  if (minBattery > 0 && !gpio.isUsbConnected()) {
-    const uint16_t battery = powerManager.getBatteryPercentage();
-    if (battery < minBattery) {
-      LOG_INF("SHELF", "Scheduled check-in skipped: battery %u%% < %u%%", static_cast<unsigned>(battery),
-              static_cast<unsigned>(minBattery));
-      return Outcome::Skipped;
-    }
-  }
-  const std::string ssid = WIFI_STORE.getLastConnectedSsid();
-  if (ssid.empty()) {
-    LOG_INF("SHELF", "Scheduled check-in: no last-connected network");
-    return Outcome::Skipped;
-  }
-
-  const unsigned long started = millis();
-  if (!WifiConnect::connectSaved(ssid.c_str(), kJoinTimeoutMs, powerPressed)) {
-    return gpio.isPowerButtonPhysicallyPressed() ? Outcome::Interrupted : Outcome::Ran;
-  }
-
-  ShelfCheckIn::Callbacks callbacks;
-  callbacks.shouldCancel = [] { return gpio.isPowerButtonPhysicallyPressed(); };
-  const ShelfCheckIn::Result result = ShelfCheckIn::run(*server, callbacks);
-  WifiConnect::disconnect();
-
+  ShelfHeadlessCheckIn::Options options;
+  options.trigger = "Scheduled";
+  options.joinTimeoutMs = kJoinTimeoutMs;
+  options.shouldAbort = powerPressed;
+  const ShelfHeadlessCheckIn::Result result = ShelfHeadlessCheckIn::run(options);
   RtcState& rtc = state();
   rtc.unseen = static_cast<uint8_t>(std::min<unsigned>(rtc.unseen + result.saved, UINT8_MAX));
-  LOG_INF("SHELF", "Scheduled check-in: status %d, saved %u, failed %u%s in %lu ms", static_cast<int>(result.status),
-          static_cast<unsigned>(result.saved), static_cast<unsigned>(result.failed), result.more ? ", more queued" : "",
-          static_cast<unsigned long>(millis() - started));
-  return gpio.isPowerButtonPhysicallyPressed() ? Outcome::Interrupted : Outcome::Ran;
+  switch (result.outcome) {
+    case ShelfHeadlessCheckIn::Outcome::Skipped:
+      return Outcome::Skipped;
+    case ShelfHeadlessCheckIn::Outcome::Interrupted:
+      return Outcome::Interrupted;
+    case ShelfHeadlessCheckIn::Outcome::Ran:
+    default:
+      return Outcome::Ran;
+  }
 }
 
 uint8_t takeUnseen() {

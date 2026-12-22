@@ -2,7 +2,9 @@
 
 Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phase 2 (manual check-in) implemented on
 CrossInk branch `feat/shelf-check-in`; Phase 3 (scheduled check-in) implemented on `feat/shelf-timed-check-in`, not
-yet measured on hardware; Phases 4-6 not started. Spans this repo and `sroberts/shelf`.
+yet measured on hardware; Phases 4-5 implemented on Shelf branches `feat/auto-deliver` and `feat/morning-brief`;
+Phase 6 (X3/X4 check-in) implemented on `feat/shelf-sleep-check-in`, not yet run on hardware. Spans this repo and
+`sroberts/shelf`.
 
 ## Goal
 
@@ -19,7 +21,7 @@ stats during a check-in (KOReader sync already covers progress).
 | Question | Decision |
 | --- | --- |
 | Target device | Xteink X4 Pro (ESP32-S3) first; Sticky gets it for free. |
-| X3 / X4 (ESP32-C3) | No timer. Check in opportunistically, at most once per interval (Phase 6). |
+| X3 / X4 (ESP32-C3) | No timer. Check in on the way to sleep and on wake (Phase 6; see below). |
 | Protocol | An OPDS acquisition feed of pending deliveries, using the reader account and OPDS client the reader already has. |
 | Receipts | The reader confirms each saved file with `POST /opds/deliveries/<id>/ack`. A complete send only marks the item "sent". |
 | Folder | Deliveries are saved to `/Shelf` on the SD card. |
@@ -425,6 +427,40 @@ What shipped, and where it differs from the plan above:
 - **Not done:** the power measurement below, and a simulator smoke test for the headless path (deep sleep is a
   no-op there, and the capability is off).
 
+### Opportunistic check-in (Phase 6, X3 and X4) — implemented
+
+You chose to check in both on the way to sleep and on wake. The X4 has no battery-backed clock, so it checks in on
+every sleep.
+
+- **Capability.** `CROSSINK_APP_CAP_SLEEP_CHECK_IN` is 1 for C3 firmware (X3/X4) and 0 elsewhere and in every
+  simulator profile. `CROSSINK_APP_CAP_AUTO_CHECK_IN` (either kind) gates the shared settings.
+- **Settings.** The same `Settings > System > Shelf` rows as Phase 3, minus Morning Check, which needs a timer.
+  Check Every is shown only where a clock makes it meaningful: X3 yes, X4 no.
+- **When it is due.** `ShelfCheckInSchedule::isDue()` is pure and native-tested.
+  - Without a battery-backed clock (X4), every sleep is due and no wake is. `trustedtime` restores a floor after
+    power-off, but that floor says nothing about how long the reader was off.
+  - With one (X3's DS3231), both triggers are due once the interval has passed since the last attempt.
+  - A clock that reads earlier than the last attempt has been reset, so it counts as due.
+  - Every attempt counts, including skips for battery or a failed join.
+- **On the way to sleep.** `enterDeepSleep()` decides while SD is still up, then does everything a sleep does: sleep
+  screen, state saved, SD shut down, `display.deepSleep()`. Instead of cutting power, it arms an RTC token
+  (`shelfSleepCheckInToken`) and restarts. That boot (`ESP_RST_SW` plus the token) never starts the display. It
+  loads SD and settings, runs `ShelfSleepCheckIn::runForSleep()`, shuts SD down and powers off. The restart gives
+  TLS a fresh heap, for the same reason every C3 network screen restarts into a minimal boot.
+- **On wake.** After a verified power-button wake, and before the display starts, `runForWake()` checks in if one
+  is due. It gives up joining after 10 s and stops the whole check-in after 45 s. Only a *new* power press stops
+  it, not the press that woke the reader. It never runs after a silent restart, or after a check-in that power
+  interrupted.
+- **Shared runner.** `ShelfHeadlessCheckIn::run()` holds the gate (server, battery, last-connected network), the
+  join, `ShelfCheckIn::run()` and the Wi-Fi shutdown. The timer path (Phase 3) now uses it too.
+- **State.** The last attempt and the count of unseen books are kept in NVS (`shelfci`), because power-off clears
+  RTC memory. That is one NVS write per attempt, and one more when books arrive. The count is shown once on the
+  next real wake, through the same alert as Phase 3.
+- **Power button during the sleep check-in.** Same as Phase 3: stop, shut SD down, arm `shelfCheckInWakeToken`,
+  restart into a normal wake.
+- **Not done:** checking in when another Wi-Fi feature exits (each one `silentRestart()`s, so it needs a shared
+  exit hook), and any hardware run.
+
 ---
 
 ## Power Budget (X4 Pro) — to be measured, not assumed
@@ -449,7 +485,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | 3 | CrossInk | `WifiConnect` helper, `WakeupReason::Timer`, timer arming, headless boot path, settings, new-books alert (implemented) | X4 Pro serial log over a few hours; power meter |
 | 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files (implemented) | `shelf sync --dry-run` shows no duplicate after a delivery |
 | 5 | shelf | Morning brief job + richer `SimpleBook` (implemented) | Brief appears in the feed at the configured time |
-| 6 | CrossInk | X3/X4 opportunistic check-in | X4 device test |
+| 6 | CrossInk | X3/X4 opportunistic check-in (implemented) | X4 device test |
 
 ## Testing
 
@@ -474,9 +510,6 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 
 1. **Retention.** Daily briefs pile up. Should the reader delete briefs older than N days itself, during a check-in,
    in a Shelf-owned folder only? Or should that wait for Shelf's own sync (`--prune`)?
-2. **C3 trigger.** You chose "check on wake + connect". Checking in on *wake* adds Wi-Fi and TLS time before the
-   reader is usable. Checking in when the reader **goes to sleep**, if one is due, costs you no waiting, because
-   the sleep screen is already up and you have put it down.
-   - Recommendation: do it on the way to sleep.
-   - Also check in when another Wi-Fi feature exits. That needs a shared exit hook, because each network activity
-     `silentRestart()`s on exit today (e.g. `OpdsBookBrowserActivity.cpp:124-141`).
+2. **C3 trigger.** Resolved in Phase 6: both on the way to sleep and on wake, with every sleep on the X4. Checking in
+   when another Wi-Fi feature exits is still open, because it needs a shared exit hook (each network activity
+   `silentRestart()`s on exit, e.g. `OpdsBookBrowserActivity.cpp:124-141`).
