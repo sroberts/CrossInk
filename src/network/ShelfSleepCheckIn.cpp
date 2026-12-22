@@ -25,9 +25,6 @@ constexpr char kLastAttemptKey[] = "last";
 constexpr char kUnseenKey[] = "unseen";
 
 constexpr uint32_t kSleepJoinTimeoutMs = 15000;
-// Someone is waiting on a wake: give up sooner, and cap the whole check-in.
-constexpr uint32_t kWakeJoinTimeoutMs = 10000;
-constexpr uint32_t kWakeBudgetMs = 45000;
 
 int64_t readLastAttempt() {
   Preferences prefs;
@@ -91,24 +88,13 @@ Outcome runWith(ShelfHeadlessCheckIn::Options& options) {
 
 bool powerPressed(void*) { return gpio.isPowerButtonPhysicallyPressed(); }
 
-// The wake press may still be held when the check-in starts. Only a press
-// after it has been released stops the check-in.
-struct WakePress {
-  bool released = false;
-};
-
-bool newPowerPress(void* context) {
-  auto* press = static_cast<WakePress*>(context);
-  const bool pressed = gpio.isPowerButtonPhysicallyPressed();
-  if (!pressed) press->released = true;
-  return press->released && pressed;
-}
-
 }  // namespace
 
 bool dueOnSleep() { return due(ShelfCheckInSchedule::Trigger::Sleep, "Sleep"); }
 
 bool dueOnWake() { return due(ShelfCheckInSchedule::Trigger::Wake, "Wake"); }
+
+bool dueOnNetworkExit() { return due(ShelfCheckInSchedule::Trigger::NetworkExit, "Network exit"); }
 
 Outcome runForSleep() {
   ShelfHeadlessCheckIn::Options options;
@@ -118,16 +104,21 @@ Outcome runForSleep() {
   return runWith(options);
 }
 
-Outcome runForWake() {
-  WakePress press;
+// Someone is waiting: the shorter limits, and only a new power press stops it.
+static Outcome runInteractive(const char* trigger) {
+  ShelfHeadlessCheckIn::NewPress press;
   ShelfHeadlessCheckIn::Options options;
-  options.trigger = "Wake";
-  options.joinTimeoutMs = kWakeJoinTimeoutMs;
-  options.budgetMs = kWakeBudgetMs;
-  options.shouldAbort = newPowerPress;
+  options.trigger = trigger;
+  options.joinTimeoutMs = ShelfHeadlessCheckIn::kInteractiveJoinTimeoutMs;
+  options.budgetMs = ShelfHeadlessCheckIn::kInteractiveBudgetMs;
+  options.shouldAbort = ShelfHeadlessCheckIn::newPowerPress;
   options.context = &press;
   return runWith(options);
 }
+
+Outcome runForWake() { return runInteractive("Wake"); }
+
+Outcome runForNetworkExit() { return runInteractive("Network exit"); }
 
 uint8_t takeUnseen() {
   Preferences prefs;
@@ -149,8 +140,10 @@ uint8_t takeUnseen() {
 namespace ShelfSleepCheckIn {
 bool dueOnSleep() { return false; }
 bool dueOnWake() { return false; }
+bool dueOnNetworkExit() { return false; }
 Outcome runForSleep() { return Outcome::Skipped; }
 Outcome runForWake() { return Outcome::Skipped; }
+Outcome runForNetworkExit() { return Outcome::Skipped; }
 uint8_t takeUnseen() { return 0; }
 }  // namespace ShelfSleepCheckIn
 

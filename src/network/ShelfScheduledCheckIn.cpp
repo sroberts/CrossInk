@@ -91,6 +91,38 @@ Outcome runHeadless() {
   }
 }
 
+bool dueOnNetworkExit() {
+  if (!SETTINGS.shelfCheckIn) return false;
+  const RtcState& rtc = state();
+  ShelfCheckInSchedule::DueInputs in;
+  in.trigger = ShelfCheckInSchedule::Trigger::NetworkExit;
+  // The system clock keeps running through deep sleep; a power-off clears the
+  // RTC state too, which reads as "never checked in".
+  in.clockKeptTime = true;
+  in.nowUtc = time(nullptr);
+  in.hasLastAttempt = rtc.lastAttempt > 0;
+  in.lastAttemptUtc = rtc.lastAttempt;
+  in.interval = ShelfCheckInSchedule::intervalSeconds(SETTINGS.shelfCheckInInterval);
+  return ShelfCheckInSchedule::isDue(in) && ShelfHeadlessCheckIn::ready("Network exit");
+}
+
+Outcome runForNetworkExit() {
+  state().lastAttempt = time(nullptr);
+  ShelfHeadlessCheckIn::NewPress press;
+  ShelfHeadlessCheckIn::Options options;
+  options.trigger = "Network exit";
+  options.joinTimeoutMs = ShelfHeadlessCheckIn::kInteractiveJoinTimeoutMs;
+  options.budgetMs = ShelfHeadlessCheckIn::kInteractiveBudgetMs;
+  options.shouldAbort = ShelfHeadlessCheckIn::newPowerPress;
+  options.context = &press;
+  const ShelfHeadlessCheckIn::Result result = ShelfHeadlessCheckIn::run(options);
+  RtcState& rtc = state();
+  rtc.unseen = static_cast<uint8_t>(std::min<unsigned>(rtc.unseen + result.saved, UINT8_MAX));
+  return result.outcome == ShelfHeadlessCheckIn::Outcome::Interrupted ? Outcome::Interrupted
+         : result.outcome == ShelfHeadlessCheckIn::Outcome::Skipped   ? Outcome::Skipped
+                                                                      : Outcome::Ran;
+}
+
 uint8_t takeUnseen() {
   RtcState& rtc = state();
   const uint8_t unseen = rtc.unseen;
@@ -105,6 +137,8 @@ uint8_t takeUnseen() {
 namespace ShelfScheduledCheckIn {
 uint32_t secondsUntilNext() { return 0; }
 Outcome runHeadless() { return Outcome::Skipped; }
+bool dueOnNetworkExit() { return false; }
+Outcome runForNetworkExit() { return Outcome::Skipped; }
 uint8_t takeUnseen() { return 0; }
 }  // namespace ShelfScheduledCheckIn
 

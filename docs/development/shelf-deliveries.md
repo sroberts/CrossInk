@@ -458,8 +458,22 @@ every sleep.
   next real wake, through the same alert as Phase 3.
 - **Power button during the sleep check-in.** Same as Phase 3: stop, shut SD down, arm `shelfCheckInWakeToken`,
   restart into a normal wake.
-- **Not done:** checking in when another Wi-Fi feature exits (each one `silentRestart()`s, so it needs a shared
-  exit hook), and any hardware run.
+- **When a Wi-Fi feature closes (every board with automatic check-in).** Each Wi-Fi feature runs in a minimal
+  network boot and `silentRestart()`s back to Home or the reader when it closes, usually after turning Wi-Fi off.
+  `restartWithSilentToken()` is the shared exit hook.
+  - **Decide before the restart.** If this boot was a network boot (anything except Check Shelf Now), the target is
+    Home or the reader, and a check-in is due, it draws "Checking Shelf..." instead of "Loading" and sets
+    `SILENT_REBOOT_SHELF_CHECK_IN` in the restart token.
+  - **Check in on the next boot.** That boot checks in before the display starts, so the popup stays up meanwhile.
+    It uses the wake limits: 10 s to join, 45 s in all, and only a new power press stops it. Then the alert
+    shows the count.
+  - **Why the next boot.** A check-in in place would run on a heap the feature fragmented, often after Wi-Fi is
+    already off. The next boot starts fresh, and it rejoins the same network the feature just used.
+  - **When it is due.** On the X3, X4 Pro and Sticky, once the interval has passed since the last attempt, as
+    their clocks show. On the X4, the clock ran only while the reader was on, so it undercounts and the check-in
+    happens less often than the interval; the next sleep checks in anyway.
+  - **On timer boards** it counts as an attempt, so the next timer wake moves out a full interval.
+- **Not done:** any hardware run.
 
 ---
 
@@ -510,6 +524,5 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 
 1. **Retention.** Daily briefs pile up. Should the reader delete briefs older than N days itself, during a check-in,
    in a Shelf-owned folder only? Or should that wait for Shelf's own sync (`--prune`)?
-2. **C3 trigger.** Resolved in Phase 6: both on the way to sleep and on wake, with every sleep on the X4. Checking in
-   when another Wi-Fi feature exits is still open, because it needs a shared exit hook (each network activity
-   `silentRestart()`s on exit, e.g. `OpdsBookBrowserActivity.cpp:124-141`).
+2. **C3 trigger.** Resolved in Phase 6: on the way to sleep, on wake, and when a Wi-Fi feature closes, with every
+   sleep on the X4.

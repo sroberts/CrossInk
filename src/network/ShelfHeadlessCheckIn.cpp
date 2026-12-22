@@ -36,6 +36,13 @@ bool aborted(const Options& options) { return options.shouldAbort && options.sho
 
 }  // namespace
 
+bool newPowerPress(void* context) {
+  auto* press = static_cast<NewPress*>(context);
+  const bool pressed = gpio.isPowerButtonPhysicallyPressed();
+  if (!pressed) press->released = true;
+  return press->released && pressed;
+}
+
 bool ready(const char* trigger) {
   if (!ShelfCheckIn::findServer()) {
     LOG_INF("SHELF", "%s check-in: no OPDS server has Shelf deliveries on", trigger);
@@ -87,6 +94,7 @@ Result run(const Options& options) {
 #else
 
 namespace ShelfHeadlessCheckIn {
+bool newPowerPress(void*) { return false; }
 bool ready(const char*) { return false; }
 Result run(const Options&) { return {}; }
 }  // namespace ShelfHeadlessCheckIn

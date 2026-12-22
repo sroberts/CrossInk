@@ -394,6 +394,8 @@ constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
 // Common restart flags share the target word so destination payloads stay intact.
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
+// Check in with Shelf before the display starts: a Wi-Fi feature just closed.
+constexpr uint32_t SILENT_REBOOT_SHELF_CHECK_IN = 1U << 29;
 constexpr uint32_t SILENT_REBOOT_READER_CLEAN_IMAGE_BASE = 1U << 0;
 constexpr uint32_t SILENT_READER_PAGE_BUILD_MAGIC = 0xC1EAB017;
 constexpr uint32_t SILENT_READER_PAGE_BUILD_AUTO_TURN = 1U << 0;
@@ -415,6 +417,28 @@ using BootResume = SleepWakePolicy::Resume;
 // device back up against the user's sleep gesture. Cleared only if a failed
 // storage shutdown cancels sleep before peripheral power is cut.
 static bool deepSleepInProgress = false;
+
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
+// This boot was a minimal network boot for a Wi-Fi feature (other than Check
+// Shelf Now). Its restart back to Home or the reader is a chance to check in.
+static bool bootedForNetworkFeature = false;
+
+static bool shelfCheckInDueOnNetworkExit() {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  return ShelfScheduledCheckIn::dueOnNetworkExit();
+#else
+  return ShelfSleepCheckIn::dueOnNetworkExit();
+#endif
+}
+
+static void runShelfCheckInAfterNetwork() {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  ShelfScheduledCheckIn::runForNetworkExit();
+#else
+  ShelfSleepCheckIn::runForNetworkExit();
+#endif
+}
+#endif
 
 static void clearSilentRestartReaderPageBuild();
 static std::atomic<bool> storageTransitionAborted{false};
@@ -445,7 +469,16 @@ static bool restartWithSilentToken(const uint32_t target, const uint32_t payload
   std::optional<RenderLock> lock;
   if (!RenderLock::heldByCurrentTask()) lock.emplace();
   if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC)) renderer.clearScreen();
-  GUI.drawPopup(renderer, tr(STR_LOADING));
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
+  // A Wi-Fi feature is closing. The check-in runs on the next boot, before the
+  // display starts, so this popup stays up while it does.
+  const bool checkInAfterRestart = bootedForNetworkFeature &&
+                                   (target == SILENT_REBOOT_TARGET_HOME || target == SILENT_REBOOT_TARGET_READER) &&
+                                   shelfCheckInDueOnNetworkExit();
+#else
+  constexpr bool checkInAfterRestart = false;
+#endif
+  GUI.drawPopup(renderer, checkInAfterRestart ? tr(STR_SHELF_CHECKING) : tr(STR_LOADING));
   delay(50);
   // The last popup can read SD fonts. Flush after it, while rendering is
   // quiescent; a successfully detached USB volume must never be reopened here.
@@ -462,6 +495,7 @@ static bool restartWithSilentToken(const uint32_t target, const uint32_t payload
 #endif
   silentRebootTarget = target | SILENT_REBOOT_FRONTLIGHT_VALID;
   if (Frontlight.isOn()) silentRebootTarget |= SILENT_REBOOT_FRONTLIGHT_ON;
+  if (checkInAfterRestart) silentRebootTarget |= SILENT_REBOOT_SHELF_CHECK_IN;
   silentRebootPayload = payload;
   silentRebootMagic = SILENT_REBOOT_MAGIC;
 #ifdef SIMULATOR
@@ -1541,7 +1575,9 @@ void setup() {
   const bool isSilentReboot = (silentRebootMagic == SILENT_REBOOT_MAGIC);
   const bool hasRestartFrontlight = (silentRebootTarget & SILENT_REBOOT_FRONTLIGHT_VALID) != 0;
   const bool restartFrontlightOn = (silentRebootTarget & SILENT_REBOOT_FRONTLIGHT_ON) != 0;
-  silentRebootTarget &= ~(SILENT_REBOOT_FRONTLIGHT_VALID | SILENT_REBOOT_FRONTLIGHT_ON);
+  [[maybe_unused]] const bool checkInAfterNetwork =
+      isSilentReboot && (silentRebootTarget & SILENT_REBOOT_SHELF_CHECK_IN) != 0;
+  silentRebootTarget &= ~(SILENT_REBOOT_FRONTLIGHT_VALID | SILENT_REBOOT_FRONTLIGHT_ON | SILENT_REBOOT_SHELF_CHECK_IN);
   const bool isValidSilentTarget =
       silentRebootTarget <= SILENT_REBOOT_TARGET_READER || isNetworkBootTargetValue(silentRebootTarget);
   const uint32_t snapshotTarget = (isSilentReboot && isValidSilentTarget) ? silentRebootTarget : 0;
@@ -1549,6 +1585,10 @@ void setup() {
   const bool cleanImageBaseOnEntry =
       snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_CLEAN_IMAGE_BASE) != 0;
   const bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
+  bootedForNetworkFeature =
+      isNetworkResume && snapshotTarget != static_cast<uint32_t>(NetworkBootTarget::SHELF_CHECKIN);
+#endif
   // Network screens need the reader-sized render stack on S3, including OTA
   // and KOReader Auth after their Wi-Fi child completes. C3 retains the smaller
   // network stack to preserve internal RAM.
@@ -1779,14 +1819,19 @@ void setup() {
     ShelfSleepCheckIn::runForWake();
   }
 #endif
+#if CROSSINK_APP_CAP_AUTO_CHECK_IN
+  // A Wi-Fi feature just closed; the panel still shows "Checking Shelf...".
+  if (checkInAfterNetwork && snapshotTarget <= SILENT_REBOOT_TARGET_READER) runShelfCheckInAfterNetwork();
+#endif
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   I18N.begin(SETTINGS.languageCode, SETTINGS.languageCacheGeneration);
   HyphenationPackStore::begin();
 #if CROSSINK_APP_CAP_AUTO_CHECK_IN
   // Announce books an automatic check-in saved while asleep (or just now, on
   // wake), once, on a real wake. A silent restart (e.g. into a network screen)
-  // keeps the count.
-  if (!isSilentReboot) {
+  // keeps the count, except the one after a Wi-Fi feature closed, which just
+  // checked in.
+  if (!isSilentReboot || checkInAfterNetwork) {
 #if CROSSINK_APP_CAP_TIMED_WAKE
     const uint8_t unseen = ShelfScheduledCheckIn::takeUnseen();
 #else

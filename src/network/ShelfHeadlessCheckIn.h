@@ -41,4 +41,17 @@ bool ready(const char* trigger);
 
 Result run(const Options& options);
 
+// For a check-in someone is waiting on (a wake, or a Wi-Fi feature closing):
+// give up joining sooner, and cap the whole check-in.
+constexpr uint32_t kInteractiveJoinTimeoutMs = 10000;
+constexpr uint32_t kInteractiveBudgetMs = 45000;
+
+// An Options::shouldAbort for those: true on a power press that starts after
+// the button was seen released, so a press still held from waking the reader
+// does not count. Pass a fresh NewPress as the context.
+struct NewPress {
+  bool released = false;
+};
+bool newPowerPress(void* context);
+
 }  // namespace ShelfHeadlessCheckIn

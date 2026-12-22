@@ -125,7 +125,7 @@ TEST(ShelfCheckInScheduleDue, FirstCheckInIsDue) {
 }
 
 TEST(ShelfCheckInScheduleDue, WaitsOneIntervalAfterAnAttempt) {
-  for (const Trigger trigger : {Trigger::Sleep, Trigger::Wake}) {
+  for (const Trigger trigger : {Trigger::Sleep, Trigger::Wake, Trigger::NetworkExit}) {
     DueInputs in = dueInputs(trigger);
     in.hasLastAttempt = true;
     in.lastAttemptUtc = kMidnightUtc - (kHour - 1);
@@ -140,4 +140,23 @@ TEST(ShelfCheckInScheduleDue, ClockBehindTheLastAttemptIsDue) {
   in.hasLastAttempt = true;
   in.lastAttemptUtc = kMidnightUtc + 5 * kHour;
   EXPECT_TRUE(isDue(in));
+}
+
+TEST(ShelfCheckInScheduleDue, NetworkExitWithoutAClockCountsTheInterval) {
+  DueInputs in = dueInputs(Trigger::NetworkExit);
+  in.clockKeptTime = false;
+  EXPECT_TRUE(isDue(in));  // Never checked in.
+  in.hasLastAttempt = true;
+  in.lastAttemptUtc = kMidnightUtc - (kHour - 1);
+  EXPECT_FALSE(isDue(in));
+  in.lastAttemptUtc = kMidnightUtc - kHour;
+  EXPECT_TRUE(isDue(in));
+}
+
+TEST(ShelfCheckInScheduleDue, NetworkExitWithoutAClockTreatsALaggingClockAsNotDue) {
+  DueInputs in = dueInputs(Trigger::NetworkExit);
+  in.clockKeptTime = false;
+  in.hasLastAttempt = true;
+  in.lastAttemptUtc = kMidnightUtc + 5;  // The floor restored after power-off lags the attempt.
+  EXPECT_FALSE(isDue(in));
 }

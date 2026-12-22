@@ -23,6 +23,15 @@ enum class Outcome : uint8_t {
 // before the display or fonts start. Never shows anything.
 Outcome runHeadless();
 
+// When a Wi-Fi feature closes, whether the interval has passed since the last
+// check-in. Needs SD and settings. Logs why when the gate stops it.
+bool dueOnNetworkExit();
+
+// The check-in on the boot after a Wi-Fi feature closes: before the display
+// starts, with the shorter interactive limits. Counts as an attempt, so the
+// next timer wake moves out a full interval.
+Outcome runForNetworkExit();
+
 // Books saved by scheduled check-ins since the last call; resets the count.
 uint8_t takeUnseen();
 
