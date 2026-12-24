@@ -6,6 +6,7 @@
 - On X4 Pro and Sticky, turn on `Settings > System > Shelf > Check In Automatically` and the reader wakes on a timer, every hour by default, to fetch from Shelf over your last-connected Wi-Fi network without changing the screen. Optionally add a morning check at 5-9 AM, and skip check-ins below a battery level (20% by default). The next time you wake the reader, it tells you how many books arrived. Check Shelf Now has moved into the same `Shelf` menu.
 - On X3 and X4, `Settings > System > Shelf > Check In Automatically` fetches from Shelf when you put the reader to sleep, with the sleep screen already up, so there is no waiting. The X3 also checks when you wake it, if an interval has passed since the last check. The X4 has no clock that runs while it is off, so it checks every time it goes to sleep. The next wake tells you how many books arrived.
 - With `Check In Automatically` on, closing a Wi-Fi feature (the OPDS browser, file transfer, KOReader sync and the rest) also checks in with Shelf, if an interval has passed since the last check. The screen shows `Checking Shelf...` while it does, and you are told how many books arrived.
+- Morning briefs from Shelf are saved to `/Shelf/Briefs`, and Home gets a `Morning Brief` entry that opens the newest one. Home keeps the last 7 briefs and deletes older ones; change that with `Settings > System > Shelf > Keep Briefs` (3, 7, 14, 30 or all). The book you last opened is never deleted.
 
 ## [v2.0.0] - 2026-11-24
 

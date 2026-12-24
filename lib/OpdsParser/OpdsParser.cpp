@@ -318,6 +318,12 @@ void XMLCALL OpdsParser::startElement(void* userData, const XML_Char* name, cons
   } else if (strcmp(name, "id") == 0 || strstr(name, ":id") != nullptr) {
     self->inId = true;
     self->currentText.clear();
+  } else if (strcmp(localName(name), "category") == 0) {
+    const char* scheme = findAttribute(atts, "scheme");
+    const char* term = findAttribute(atts, "term");
+    if (scheme && term && strcmp(scheme, OPDS_SHELF_SOURCE_SCHEME) == 0 && strcmp(term, OPDS_SHELF_SOURCE_BRIEF) == 0) {
+      self->currentEntry.shelfBrief = true;
+    }
   } else if (strcmp(localName(name), "summary") == 0 || strcmp(localName(name), "content") == 0) {
     self->inSummary = true;
     self->summaryIsContent = strcmp(localName(name), "content") == 0;

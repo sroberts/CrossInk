@@ -699,6 +699,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t shelfCheckInInterval = 2;    // 15 min, 30 min, 1 h, 2 h, 4 h
   uint8_t shelfMorningCheck = 0;       // off, 5, 6, 7, 8, 9 AM local (timer-wake boards only)
   uint8_t shelfCheckInMinBattery = 2;  // never, 10%, 20%, 30%
+  // Morning briefs kept in /Shelf/Briefs (all boards): last 3, 7, 14, 30, or all.
+  // Values index util/ShelfBriefName.h.
+  uint8_t shelfKeepBriefs = 1;
   // Idle threshold for reading stats, stored in 10-second units to fit uint8_t.
   uint8_t readingIdleTimeThresholdUnits = 30;
   // Image rendering mode in EPUB reader

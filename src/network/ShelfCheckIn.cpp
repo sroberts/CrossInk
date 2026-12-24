@@ -19,6 +19,7 @@
 #include "network/OpdsCatalogClient.h"
 #include "util/BookCacheUtils.h"
 #include "util/OpdsFeedError.h"
+#include "util/ShelfBriefs.h"
 #include "util/ShelfDeliveryUrls.h"
 #include "util/StringUtils.h"
 #include "util/UrlUtils.h"
@@ -174,7 +175,16 @@ Result run(const OpdsServer& server, const Callbacks& callbacks) {
     if (callbacks.progress) callbacks.progress(callbacks.context, index, total);
 
     // Shelf names the file in Content-Disposition; the title is the fallback.
-    std::string destination = kFolder;
+    // A morning brief goes in its own folder, which Home opens and prunes.
+    const char* folder = kFolder;
+    if (entry.shelfBrief) {
+      if (Storage.mkdir(ShelfBriefs::kFolder) || Storage.exists(ShelfBriefs::kFolder)) {
+        folder = ShelfBriefs::kFolder;
+      } else {
+        LOG_ERR("SHELF", "Could not create %s; saving the brief to %s", ShelfBriefs::kFolder, kFolder);
+      }
+    }
+    std::string destination = folder;
     destination += '/';
     destination +=
         StringUtils::sanitizeFilename(entry.title.empty() ? ("delivery-" + std::to_string(id)) : entry.title);

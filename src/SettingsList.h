@@ -1214,8 +1214,9 @@ inline std::vector<SettingInfo> buildSystemReadingStatsSettingsList(const std::v
 
 inline std::vector<SettingInfo> buildSystemShelfSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
-  settings.reserve(5);
+  settings.reserve(6);
   settings.push_back(SettingInfo::Action(StrId::STR_CHECK_SHELF, SettingAction::CheckShelf));
+  addSettingByName(settings, allSettings, StrId::STR_SHELF_KEEP_BRIEFS);
   // Registered only on CROSSINK_APP_CAP_AUTO_CHECK_IN boards; absent elsewhere.
   addSettingByName(settings, allSettings, StrId::STR_SHELF_SCHEDULED_CHECK_IN);
   if (!SETTINGS.shelfCheckIn) return settings;
