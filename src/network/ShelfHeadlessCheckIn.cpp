@@ -25,6 +25,8 @@ struct AbortState {
   unsigned long started;
 };
 
+// WifiConnect::connectSaved's abort callback takes void*, so this cannot be const.
+// cppcheck-suppress constParameterCallback
 bool shouldStop(void* context) {
   const auto* state = static_cast<const AbortState*>(context);
   const Options& options = *state->options;

@@ -11,6 +11,7 @@
 #include <SecureHttpClient.h>
 #include <ZipFile.h>
 
+#include <algorithm>
 #include <string>
 
 #include "OpdsServerStore.h"
@@ -85,10 +86,10 @@ bool acknowledge(const OpdsServer& server, const std::string& url) {
 }  // namespace
 
 const OpdsServer* findServer() {
-  for (const auto& server : OPDS_STORE.getServers()) {
-    if (server.shelfDeliveries && !server.url.empty()) return &server;
-  }
-  return nullptr;
+  const auto& servers = OPDS_STORE.getServers();
+  const auto it = std::find_if(servers.begin(), servers.end(),
+                               [](const OpdsServer& server) { return server.shelfDeliveries && !server.url.empty(); });
+  return it == servers.end() ? nullptr : &*it;
 }
 
 Result run(const OpdsServer& server, const Callbacks& callbacks) {
