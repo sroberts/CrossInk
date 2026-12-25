@@ -1329,6 +1329,9 @@ static void runTimedCheckInAndSleep() {
 // with Shelf, then power off as the sleep would have.
 static void runSleepCheckInAndPowerOff() {
   const auto outcome = ShelfSleepCheckIn::runForSleep();
+  // Carry the library-scan state enterDeepSleep() saved through this boot,
+  // unless books arrived; RTC memory keeps it on a USB-powered sleep.
+  libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
   const bool storageStopped = Storage.shutdown();
   if (outcome == ShelfSleepCheckIn::Outcome::Interrupted || !storageStopped) {
@@ -1535,7 +1538,10 @@ void setup() {
 #else
   constexpr bool sleepCheckInBoot = false;
 #endif
-  if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP)) library::restoreLibraryIndexAfterSleep();
+  // A Shelf check-in restart stands in for the sleep that saved this token.
+  if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP || sleepCheckInBoot || checkInWake)) {
+    library::restoreLibraryIndexAfterSleep();
+  }
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL

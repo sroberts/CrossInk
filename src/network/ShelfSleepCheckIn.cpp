@@ -86,8 +86,6 @@ Outcome runWith(ShelfHeadlessCheckIn::Options& options) {
   return finish(result);
 }
 
-bool powerPressed(void*) { return gpio.isPowerButtonPhysicallyPressed(); }
-
 }  // namespace
 
 bool dueOnSleep() { return due(ShelfCheckInSchedule::Trigger::Sleep, "Sleep"); }
@@ -97,10 +95,14 @@ bool dueOnWake() { return due(ShelfCheckInSchedule::Trigger::Wake, "Wake"); }
 bool dueOnNetworkExit() { return due(ShelfCheckInSchedule::Trigger::NetworkExit, "Network exit"); }
 
 Outcome runForSleep() {
+  // A long-press sleep fires while Power is still held, and this boot follows
+  // straight on, so only a press that starts after a release means "wake".
+  ShelfHeadlessCheckIn::NewPress press;
   ShelfHeadlessCheckIn::Options options;
   options.trigger = "Sleep";
   options.joinTimeoutMs = kSleepJoinTimeoutMs;
-  options.shouldAbort = powerPressed;
+  options.shouldAbort = ShelfHeadlessCheckIn::newPowerPress;
+  options.context = &press;
   return runWith(options);
 }
 
