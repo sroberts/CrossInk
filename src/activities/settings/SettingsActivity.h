@@ -52,6 +52,7 @@ enum class SettingAction {
   SystemAdvanced,
   SystemFilesCache,
   SystemReadingStats,
+  SystemShelf,
   SystemGlobalStats,
   Network,
   BackupStats,
@@ -279,6 +280,7 @@ class SettingsActivity final : public Activity {
   std::vector<SettingInfo> systemFilesCacheSettings;
   std::vector<SettingInfo> fileBrowserSettings;
   std::vector<SettingInfo> systemReadingStatsSettings;
+  std::vector<SettingInfo> systemShelfSettings;
   std::vector<SettingInfo> systemGlobalStatsSettings;
   const std::vector<SettingInfo>* currentSettings = nullptr;
 

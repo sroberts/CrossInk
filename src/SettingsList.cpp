@@ -1,5 +1,7 @@
 #include "SettingsList.h"
 
+#include <AppCapabilities.h>
+
 #include "sync/DocumentMatching.h"
 #include "util/ImageDisplayMode.h"
 
@@ -334,6 +336,22 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                           "moveFinishedToReadFolder", StrId::STR_CAT_SYSTEM));
   add(SettingInfo::Toggle(StrId::STR_AUTO_BACKUP_STATS, &CrossPointSettings::autoBackupStats, "autoBackupStats",
                           StrId::STR_CAT_SYSTEM));
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  // Scheduled Shelf check-in; edited under System > Shelf. Option order matches util/ShelfCheckInSchedule.h.
+  add(SettingInfo::Toggle(StrId::STR_SHELF_SCHEDULED_CHECK_IN, &CrossPointSettings::shelfCheckIn, "shelfCheckIn",
+                          StrId::STR_CAT_SYSTEM));
+  add(SettingInfo::Enum(StrId::STR_SHELF_CHECK_EVERY, &CrossPointSettings::shelfCheckInInterval,
+                        {StrId::STR_EVERY_15_MIN, StrId::STR_EVERY_30_MIN, StrId::STR_EVERY_1_HOUR,
+                         StrId::STR_EVERY_2_HOURS, StrId::STR_EVERY_4_HOURS},
+                        "shelfCheckInInterval", StrId::STR_CAT_SYSTEM));
+  add(SettingInfo::Enum(
+      StrId::STR_SHELF_MORNING_CHECK, &CrossPointSettings::shelfMorningCheck,
+      {StrId::STR_OFF, StrId::STR_5_AM, StrId::STR_6_AM, StrId::STR_7_AM, StrId::STR_8_AM, StrId::STR_9_AM},
+      "shelfMorningCheck", StrId::STR_CAT_SYSTEM));
+  add(SettingInfo::Enum(StrId::STR_SHELF_MIN_BATTERY, &CrossPointSettings::shelfCheckInMinBattery,
+                        {StrId::STR_NEVER, StrId::STR_PERCENT_10, StrId::STR_PERCENT_20, StrId::STR_PERCENT_30},
+                        "shelfCheckInMinBattery", StrId::STR_CAT_SYSTEM));
+#endif
   // Persisted and available to the web settings API, but category-less because
   // the on-device editor lives under System > OPDS Servers.
   add(SettingInfo::String(StrId::STR_OPDS_DEFAULT_FOLDER, SETTINGS.opdsDownloadFolder,

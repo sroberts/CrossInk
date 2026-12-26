@@ -125,6 +125,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "components/UITheme.h"
 #include "components/icons/tablerFilledIcons.h"
 #include "fontIds.h"
+#include "network/ShelfScheduledCheckIn.h"
 #include "network/UsbSerialFileTransfer.h"
 #ifndef SIMULATOR
 #include "WifiCredentialStore.h"
@@ -134,6 +135,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "platform/PendingFirmwareBoot.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/PluginBundle.h"
+#include "util/ShelfCheckInSchedule.h"
 #ifdef SIMULATOR
 #include <SimulatorLifecycle.h>
 
@@ -344,6 +346,10 @@ const char* wakeupRouteName(const HalGPIO::WakeupReason reason) {
       return "AfterFlash";
     case HalGPIO::WakeupReason::AfterUSBPower:
       return "AfterUSBPower";
+#if CROSSINK_APP_CAP_TIMED_WAKE
+    case HalGPIO::WakeupReason::Timer:
+      return "Timer";
+#endif
     case HalGPIO::WakeupReason::Other:
     default:
       return "Other";
@@ -373,6 +379,11 @@ RTC_NOINIT_ATTR uint32_t silentReaderPageBuildMagic;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildBookHash;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildPackedTarget;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildFlags;
+#if CROSSINK_APP_CAP_TIMED_WAKE
+// Power pressed during a headless Shelf check-in: restart into a normal
+// power-button wake (the GPIO wake source is not armed while awake).
+RTC_NOINIT_ATTR UsbSleepWakeToken shelfCheckInWakeToken;
+#endif
 RTC_NOINIT_ATTR UsbSleepWakeToken usbSleepWakeToken;
 #if FREEINK_DEVICE_PICCO
 static SlideSwitchToggle piccoSlideSwitch;
@@ -1263,6 +1274,42 @@ static bool holdSleepWhileUsbPowered(bool monochrome = false) {
 }
 #endif
 
+// Arms (or cancels) the deep-sleep timer for the next scheduled Shelf check-in.
+static void armShelfCheckInTimer() {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  const uint32_t seconds = ShelfScheduledCheckIn::secondsUntilNext();
+  HalPowerManager::setTimerWakeIn(seconds);
+  if (seconds) LOG_INF("SHELF", "Next check-in in %lu s", static_cast<unsigned long>(seconds));
+#endif
+}
+
+#if CROSSINK_APP_CAP_TIMED_WAKE
+// Timer wake: SD and settings are up, the display and fonts are not. Check in
+// with Shelf, then go straight back to sleep with the sleep screen untouched.
+static void runTimedCheckInAndSleep() {
+  const auto outcome = ShelfScheduledCheckIn::runHeadless();
+  // Keep the library-scan state the last real sleep left, unless books arrived.
+  libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
+  // No trustedtime::note() here: it writes NVS, and the next real sleep records the clock floor anyway.
+  BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
+  const bool storageStopped = Storage.shutdown();
+  if (outcome == ShelfScheduledCheckIn::Outcome::Interrupted || !storageStopped) {
+    if (storageStopped) {
+      LOG_INF("SHELF", "Power pressed during check-in; waking");
+    } else {
+      LOG_ERR("SHELF", "SD shutdown failed after check-in; booting normally");
+    }
+    shelfCheckInWakeToken.arm();
+    ESP.restart();
+    return;
+  }
+  putTiltSensorToSleepForDeepSleep();
+  armShelfCheckInTimer();
+  LOG_DBG("MAIN", "Entering deep sleep after check-in");
+  powerManager.startDeepSleep(gpio);
+}
+#endif
+
 #ifndef SIMULATOR
 namespace {
 bool canJoinForSleepSync() {
@@ -1457,6 +1504,7 @@ static void sleepWithChargingPreparation(SleepRequest request) {
     ESP.restart();
     return;
   }
+  armShelfCheckInTimer();
   powerManager.startDeepSleep(gpio);
 }
 
@@ -1563,6 +1611,11 @@ void setup() {
   }
   const esp_sleep_wakeup_cause_t rawWakeupCause = esp_sleep_get_wakeup_cause();
   const bool usbSleepWake = usbSleepWakeToken.consume(rawResetReason == ESP_RST_SW);
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  const bool checkInWake = shelfCheckInWakeToken.consume(rawResetReason == ESP_RST_SW);
+#else
+  constexpr bool checkInWake = false;
+#endif
   if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP)) library::restoreLibraryIndexAfterSleep();
 
 #ifdef ENABLE_SERIAL_LOG
@@ -1636,11 +1689,11 @@ void setup() {
   powerManager.restoreBatteryAfterSleep(usbSleepWake);
 #endif
 
-  const auto wakeupReason = usbSleepWake ? HalGPIO::WakeupReason::PowerButton : gpio.getWakeupReason();
+  const auto wakeupReason = (usbSleepWake || checkInWake) ? HalGPIO::WakeupReason::PowerButton : gpio.getWakeupReason();
 #ifndef SIMULATOR
   const bool shortPressWakes = readWakeShortPressFromNvs();
   if (!pending_firmware_boot::pending() && wakeupReason == HalGPIO::WakeupReason::PowerButton && !usbSleepWake &&
-      !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected()) &&
+      !checkInWake && !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected()) &&
       !gpio.verifyPowerButtonWakeup(shortPressWakes, CrossPointSettings::POWER_BUTTON_LONG_PRESS_MS)) {
     LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
     powerManager.startDeepSleep(gpio);
@@ -1748,15 +1801,35 @@ void setup() {
       // After flashing, just proceed to boot
       LOG_INF("BOOT", "AfterFlash route: continuing boot");
       break;
+#if CROSSINK_APP_CAP_TIMED_WAKE
+    case HalGPIO::WakeupReason::Timer:
+      LOG_INF("BOOT", "Timer route: headless Shelf check-in");
+      break;
+#endif
     case HalGPIO::WakeupReason::Other:
     default:
       LOG_INF("BOOT", "Other wake route: continuing boot");
       break;
   }
 
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  const bool timerWake = wakeupReason == HalGPIO::WakeupReason::Timer;
+#else
+  constexpr bool timerWake = false;
+#endif
+
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
   if (!cablePreparation && !Storage.begin()) {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+    if (timerWake) {
+      // Settings live on the card, so the schedule is unknown: try again in an hour.
+      LOG_ERR("SHELF", "SD unavailable on timer wake; sleeping");
+      HalPowerManager::setTimerWakeIn(ShelfCheckInSchedule::intervalSeconds(ShelfCheckInSchedule::kDefaultInterval));
+      powerManager.startDeepSleep(gpio);
+      return;
+    }
+#endif
     auto description = StrId::STR_SD_START_FAILED;
 #ifndef SIMULATOR
     switch (Storage.startupError()) {
@@ -1803,7 +1876,8 @@ void setup() {
   }
   if (!FilePublication::recoverAtBoot()) LOG_ERR("MAIN", "Interrupted SD transfer needs recovery");
   logBootHeap("storage ready");
-  display.startBegin();
+  // A timer wake never draws: the panel keeps showing the sleep screen.
+  if (!timerWake) display.startBegin();
 
   HalSystem::checkPanic();
 
@@ -1826,9 +1900,30 @@ void setup() {
   // Needs SETTINGS for the clock's UTC offset, so it cannot run any earlier.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Wake, BoardConfig::ACTIVE.name,
                                wakeupRouteName(wakeupReason));
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  if (timerWake) {
+    runTimedCheckInAndSleep();
+    return;
+  }
+#endif
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   I18N.begin(SETTINGS.languageCode, SETTINGS.languageCacheGeneration);
   HyphenationPackStore::begin();
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  // Announce books a scheduled check-in saved while asleep, once, on a real
+  // wake. A silent restart (e.g. into a network screen) keeps the count.
+  if (!isSilentReboot) {
+    if (const uint8_t unseen = ShelfScheduledCheckIn::takeUnseen()) {
+      snprintf(APP_STATE.pendingAlertTitle, sizeof(APP_STATE.pendingAlertTitle), "%s", tr(STR_SHELF_DELIVERIES));
+      char count[64];
+      snprintf(count, sizeof(count), tr(STR_SHELF_RECEIVED_FORMAT), static_cast<unsigned>(unseen));
+      snprintf(APP_STATE.pendingAlertBody, sizeof(APP_STATE.pendingAlertBody), "%s\n%s", count,
+               tr(STR_SHELF_NEW_IN_FOLDER));
+      APP_STATE.pendingAlertGoHomeOnBack.store(false, std::memory_order_relaxed);
+      APP_STATE.hasPendingAlert.store(true, std::memory_order_release);
+    }
+  }
+#endif
   // Normal boot store deferral adapted from Sichroteph/YACP commit
   // 20af8aee8d3e1d560456753b08d1f52e5488621f (MIT). Accessors load these
   // stores when Home, reader bookkeeping, or sync actually need them.

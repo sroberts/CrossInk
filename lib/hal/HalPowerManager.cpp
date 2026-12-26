@@ -15,6 +15,11 @@
 #include <HalFrontlight.h>
 #endif
 
+#if CROSSINK_APP_CAP_TIMED_WAKE
+#include <esp_attr.h>
+#include <esp_rtc_time.h>
+#endif
+
 #if FREEINK_DEVICE_PICCO
 #include <driver/gpio.h>
 #include <esp_attr.h>
@@ -66,7 +71,35 @@ void disableWiFiBeforeDeepSleep() {
 }
 }  // namespace
 
+#if CROSSINK_APP_CAP_TIMED_WAKE
+namespace {
+// RTC_NOINIT survives deep sleep and software resets; the magic rejects the
+// random contents left by a power-on reset (which begin() also clears).
+constexpr uint32_t TIMER_WAKE_MAGIC = 0x54574B31;  // "TWK1"
+// Bounds a corrupted deadline; no schedule needs more than a day.
+constexpr uint64_t MAX_TIMER_WAKE_US = 24ULL * 3600 * 1000000;
+RTC_NOINIT_ATTR uint32_t timerWakeMagic;
+RTC_NOINIT_ATTR uint64_t timerWakeAtUs;
+}  // namespace
+#endif
+
+void HalPowerManager::setTimerWakeIn(const uint32_t seconds) {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  if (seconds == 0) {
+    timerWakeMagic = 0;
+    return;
+  }
+  timerWakeAtUs = esp_rtc_get_time_us() + static_cast<uint64_t>(seconds) * 1000000;
+  timerWakeMagic = TIMER_WAKE_MAGIC;
+#else
+  (void)seconds;
+#endif
+}
+
 void HalPowerManager::begin() {
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  if (esp_reset_reason() == ESP_RST_POWERON) timerWakeMagic = 0;
+#endif
   if (BoardConfig::ACTIVE.batteryAdc >= 0) {
     pinMode(BoardConfig::ACTIVE.batteryAdc, INPUT);
   }
@@ -218,6 +251,16 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio) const {
   freeink::PowerManager::waitForPowerButtonRelease();
   esp_sleep_config_gpio_isolate();
   freeink::PowerManager::armPowerButtonWakeup();
+#if CROSSINK_APP_CAP_TIMED_WAKE
+  // Alongside, not instead of, the power-button source armed just above.
+  if (timerWakeMagic == TIMER_WAKE_MAGIC) {
+    const uint64_t now = esp_rtc_get_time_us();
+    // A deadline already passed (a long wake) fires one second after sleeping.
+    uint64_t delayUs = timerWakeAtUs > now ? timerWakeAtUs - now : 1000000;
+    if (delayUs > MAX_TIMER_WAKE_US) delayUs = MAX_TIMER_WAKE_US;
+    if (esp_sleep_enable_timer_wakeup(delayUs) != ESP_OK) LOG_ERR("PWR", "Could not arm the wake timer");
+  }
+#endif
   gpio_deep_sleep_hold_en();
   esp_deep_sleep_start();
 }
