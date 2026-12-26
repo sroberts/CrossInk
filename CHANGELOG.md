@@ -4,6 +4,8 @@
 
 - Turn on `Shelf Deliveries` for an OPDS server, on the reader or in the web portal, then use `Settings > System > Shelf > Check Shelf Now` to fetch the books a Shelf server has queued for you. They are saved to `/Shelf`, and Shelf stops offering each one once it is saved. Up to five books arrive per check; the rest wait for the next one.
 - On X4 Pro and Sticky, turn on `Settings > System > Shelf > Check In Automatically` and the reader wakes on a timer, every hour by default, to fetch from Shelf over your last-connected Wi-Fi network without changing the screen. Optionally add a morning check at 5-9 AM, and skip check-ins below a battery level (20% by default). The next time you wake the reader, it tells you how many books arrived. Check Shelf Now has moved into the same `Shelf` menu.
+- On X3 and X4, `Settings > System > Shelf > Check In Automatically` fetches from Shelf when you put the reader to sleep, with the sleep screen already up, so there is no waiting. The X3 also checks when you wake it, if an interval has passed since the last check. The X4 has no clock that runs while it is off, so it checks every time it goes to sleep. The next wake tells you how many books arrived.
+- With `Check In Automatically` on, closing a Wi-Fi feature (the OPDS browser, file transfer, KOReader sync and the rest) also checks in with Shelf, if an interval has passed since the last check. The screen shows `Checking Shelf...` while it does, and you are told how many books arrived.
 
 ## [v2.1.0] - 2026-12-22
 

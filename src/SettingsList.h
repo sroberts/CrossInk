@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "AppCapabilities.h"
 #include "CrossPointSettings.h"
 #include "DeviceCapabilities.h"
 #include "KOReaderCredentialStore.h"
@@ -1233,10 +1234,15 @@ inline std::vector<SettingInfo> buildSystemShelfSettingsList(const std::vector<S
   std::vector<SettingInfo> settings;
   settings.reserve(5);
   settings.push_back(SettingInfo::Action(StrId::STR_CHECK_SHELF, SettingAction::CheckShelf));
-  // Registered only on CROSSINK_APP_CAP_TIMED_WAKE boards; absent elsewhere.
+  // Registered only on CROSSINK_APP_CAP_AUTO_CHECK_IN boards; absent elsewhere.
   addSettingByName(settings, allSettings, StrId::STR_SHELF_SCHEDULED_CHECK_IN);
   if (!SETTINGS.shelfCheckIn) return settings;
-  addSettingByName(settings, allSettings, StrId::STR_SHELF_CHECK_EVERY);
+  // A board that powers off in sleep without a clock (X4) checks in on every
+  // sleep, so an interval means nothing there. Morning Check is registered
+  // only on timer-wake boards.
+  if (CROSSINK_APP_CAP_TIMED_WAKE || halClock.isAvailable()) {
+    addSettingByName(settings, allSettings, StrId::STR_SHELF_CHECK_EVERY);
+  }
   if (halClock.isAvailable()) addSettingByName(settings, allSettings, StrId::STR_SHELF_MORNING_CHECK);
   addSettingByName(settings, allSettings, StrId::STR_SHELF_MIN_BATTERY);
   return settings;
