@@ -9,6 +9,9 @@
 
 constexpr size_t MAX_OPDS_FEED_ENTRIES = 50;
 constexpr size_t MAX_OPDS_DESCRIPTION_BYTES = 256;
+// <category scheme="urn:shelf:source" term="brief"/> on a Shelf delivery.
+constexpr char OPDS_SHELF_SOURCE_SCHEME[] = "urn:shelf:source";
+constexpr char OPDS_SHELF_SOURCE_BRIEF[] = "brief";
 
 /**
  * Type of OPDS entry.
@@ -38,6 +41,7 @@ struct OpdsEntry {
   std::string selfHref;  // OPDS 2 publication metadata document
   bool indirect = false;
   bool unsupportedAcquisition = false;  // Purchase or LCP service required
+  bool shelfBrief = false;              // A Shelf morning brief (see OPDS_SHELF_SOURCE_SCHEME)
 };
 
 // Legacy alias for backward compatibility

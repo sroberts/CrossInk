@@ -55,6 +55,8 @@ class HomeActivity final : public Activity {
   bool hasReadingStats = false;
   bool hasBookmarks = false;
   bool hasClippings = false;
+  bool hasBrief = false;  // a dated Shelf morning brief is on the card
+  std::string briefPath;  // the newest one, opened by the Morning Brief entry
   bool hasPlugins = false;
   bool minimalMenuOpen = false;
   bool minimalSuppressInitialFrontRelease = false;

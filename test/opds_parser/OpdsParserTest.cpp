@@ -75,6 +75,31 @@ TEST(OpdsParserTest, MultipleAuthorsKeepFirstAuthor) {
   EXPECT_EQ(parser.getEntry(0)->author, "Main Author Name");
 }
 
+TEST(OpdsParserTest, ShelfBriefCategoryMarksOnlyThatEntry) {
+  constexpr char feed[] = R"(<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Morning Brief 2026-12-22</title><id>urn:shelf:delivery:7</id>
+    <category term="News" label="News"/>
+    <category scheme="urn:shelf:source" term="brief"/>
+    <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/opds/deliveries/7.epub"/>
+  </entry>
+  <entry>
+    <title>A Book</title><id>urn:shelf:delivery:8</id>
+    <category term="brief"/>
+    <category scheme="urn:other" term="brief"/>
+    <link rel="http://opds-spec.org/acquisition" type="application/epub+zip" href="/opds/deliveries/8.epub"/>
+  </entry>
+</feed>)";
+  OpdsEntry entries[MAX_OPDS_FEED_ENTRIES];
+  OpdsParser parser(entries);
+
+  ASSERT_TRUE(parser.parse(feed, sizeof(feed) - 1));
+  ASSERT_EQ(parser.getEntryCount(), 2u);
+  EXPECT_TRUE(parser.getEntry(0)->shelfBrief);
+  EXPECT_FALSE(parser.getEntry(1)->shelfBrief);
+}
+
 TEST(OpdsParserTest, EntrySearchLinksNeverBecomeNavigationTargets) {
   constexpr char feed[] = R"(<feed xmlns="http://www.w3.org/2005/Atom">
     <link rel="search" type="application/atom+xml" href="/catalog?q={searchTerms}"/>
