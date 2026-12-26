@@ -58,6 +58,7 @@ enum class SettingAction {
   ResetGlobalStats,
   ClearCache,
   CheckForUpdates,
+  CheckShelf,
   SdFirmwareUpdate,
   Language,
   DownloadLanguages,
