@@ -111,6 +111,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/boot_sleep/ChargingBookPreparation.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
 #include "activities/home/BookActions.h"
+#include "activities/network/ShelfCheckInActivity.h"
 #include "activities/reader/KOReaderSyncActivity.h"
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/ReadingStatsUtils.h"
@@ -2015,6 +2016,17 @@ void setup() {
       case NetworkBootTarget::OPDS:
         launched = activityManager.goToOpdsServer(snapshotPayload, true);
         break;
+      case NetworkBootTarget::SHELF_CHECKIN: {
+        auto checkIn = makeUniqueNoThrow<ShelfCheckInActivity>(renderer, mappedInputManager);
+        if (checkIn) {
+          activityManager.replaceActivity(std::move(checkIn));
+          launched = true;
+        } else {
+          LOG_ERR("MAIN", "OOM: Shelf check-in after minimal boot (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
+                  ESP.getMaxAllocHeap());
+        }
+        break;
+      }
       case NetworkBootTarget::PLUGINS:
         launched = activityManager.goToPlugins(true);
         break;

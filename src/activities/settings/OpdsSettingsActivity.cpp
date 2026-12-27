@@ -22,9 +22,10 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Editable fields: Name, URL, Username, Password, Filename, Use Server Filename, Download Folder.
+// Editable fields: Name, URL, Username, Password, Filename, Use Server Filename, Download Folder,
+// Shelf Deliveries.
 // Existing servers also show a Delete option (BASE_ITEMS + 1).
-constexpr int BASE_ITEMS = 7;
+constexpr int BASE_ITEMS = 8;
 constexpr fui::ActionId ACTION_ROW = 1;
 }  // namespace
 
@@ -227,6 +228,10 @@ void OpdsSettingsActivity::handleSelection() {
     requestUpdate();
   } else if (selectedIndex == 6) {
     editDownloadFolder();
+  } else if (selectedIndex == 7) {
+    editServer.shelfDeliveries = !editServer.shelfDeliveries;
+    if (!saveServer()) editServer.shelfDeliveries = !editServer.shelfDeliveries;
+    requestUpdate();
   } else if (selectedIndex == BASE_ITEMS && !isNewServer) {
     // Delete flow is only available for existing servers.
     if (!OPDS_STORE.removeServer(static_cast<size_t>(serverIndex))) {
@@ -328,7 +333,8 @@ void OpdsSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
                               StrId::STR_PASSWORD,
                               StrId::STR_FILENAME,
                               StrId::STR_USE_SERVER_FILENAME,
-                              StrId::STR_OPDS_DOWNLOAD_FOLDER};
+                              StrId::STR_OPDS_DOWNLOAD_FOLDER,
+                              StrId::STR_SHELF_DELIVERIES};
   const int menuItems = getMenuItemCount();
   const char* values[BASE_ITEMS] = {
       editServer.name.empty() ? tr(STR_NOT_SET) : editServer.name.c_str(),
@@ -338,6 +344,7 @@ void OpdsSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
       editServer.filenameFormat == OpdsFilenameFormat::TITLE_AUTHOR ? tr(STR_TITLE_AUTHOR) : tr(STR_AUTHOR_TITLE),
       nullptr,
       downloadFolderLabel.c_str(),
+      nullptr,
   };
 
   std::vector<fui::ListItem> items;
@@ -346,8 +353,8 @@ void OpdsSettingsActivity::buildListScreen(UiApp::ScreenType& screen) {
     fui::ListItem item;
     item.label = i < BASE_ITEMS ? I18N.get(fieldNames[i]) : tr(STR_DELETE_SERVER);
     if (i < BASE_ITEMS) item.value = values[i];
-    item.toggle = i == 5;
-    item.toggleChecked = editServer.useServerFilename;
+    item.toggle = i == 5 || i == 7;
+    item.toggleChecked = i == 7 ? editServer.shelfDeliveries : editServer.useServerFilename;
     item.actionValue = static_cast<int16_t>(i);
     items.push_back(item);
   }

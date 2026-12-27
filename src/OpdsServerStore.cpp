@@ -47,6 +47,14 @@ bool applyOpdsFilenameSettings(JsonVariantConst object, OpdsServer& server) {
   return true;
 }
 
+bool applyOpdsShelfDeliveries(JsonVariantConst object, OpdsServer& server) {
+  const auto value = object["shelfDeliveries"];
+  if (value.isUnbound()) return true;
+  if (!value.is<bool>()) return false;
+  server.shelfDeliveries = value.as<bool>();
+  return true;
+}
+
 bool applyOpdsDownloadFolder(JsonVariantConst object, std::string& folder) {
   const auto value = object["downloadFolder"];
   if (value.isUnbound()) return true;
@@ -66,6 +74,7 @@ void OpdsServerStore::toJson(JsonDocument& doc) const {
     obj["filenameFormat"] = opdsFilenameFormatToJson(server.filenameFormat);
     obj["useServerFilename"] = server.useServerFilename;
     obj["downloadFolder"] = server.downloadFolder;
+    obj["shelfDeliveries"] = server.shelfDeliveries;
   }
 }
 
@@ -90,6 +99,11 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
     }
     if (!applyOpdsDownloadFolder(obj, server.downloadFolder)) {
       LOG_ERR("OPS", "Invalid OPDS download folder");
+      servers.clear();
+      return false;
+    }
+    if (!applyOpdsShelfDeliveries(obj, server)) {
+      LOG_ERR("OPS", "Invalid OPDS Shelf deliveries option");
       servers.clear();
       return false;
     }

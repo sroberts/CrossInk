@@ -2219,6 +2219,7 @@ void CrossPointWebServer::handleGetOpdsServers() const {
     json.append(",\"filenameFormat\":");
     json.appendJsonString(opdsFilenameFormatToJson(entry.filenameFormat));
     json.append(entry.useServerFilename ? ",\"useServerFilename\":true" : ",\"useServerFilename\":false");
+    json.append(entry.shelfDeliveries ? ",\"shelfDeliveries\":true" : ",\"shelfDeliveries\":false");
     json.append(",\"downloadFolder\":");
     json.appendJsonString(entry.downloadFolder.c_str());
     json.append(entry.password.empty() ? ",\"hasPassword\":false}" : ",\"hasPassword\":true}");
@@ -2274,9 +2275,14 @@ void CrossPointWebServer::handlePostOpdsServer() {
     if (existing) {
       opdsServer.filenameFormat = existing->filenameFormat;
       opdsServer.useServerFilename = existing->useServerFilename;
+      opdsServer.shelfDeliveries = existing->shelfDeliveries;
     }
     if (!applyOpdsFilenameSettings(doc.as<JsonVariantConst>(), opdsServer)) {
       server->send(400, "text/plain", "Invalid server filename option");
+      return;
+    }
+    if (!applyOpdsShelfDeliveries(doc.as<JsonVariantConst>(), opdsServer)) {
+      server->send(400, "text/plain", "Invalid Shelf deliveries option");
       return;
     }
     if (existing && !hasDownloadFolder) opdsServer.downloadFolder = existing->downloadFolder;
@@ -2289,6 +2295,10 @@ void CrossPointWebServer::handlePostOpdsServer() {
   } else {
     if (!applyOpdsFilenameSettings(doc.as<JsonVariantConst>(), opdsServer)) {
       server->send(400, "text/plain", "Invalid server filename option");
+      return;
+    }
+    if (!applyOpdsShelfDeliveries(doc.as<JsonVariantConst>(), opdsServer)) {
+      server->send(400, "text/plain", "Invalid Shelf deliveries option");
       return;
     }
     opdsServer.password = password;
