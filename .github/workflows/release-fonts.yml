@@ -24,6 +24,8 @@ env:
 
 jobs:
   build-fonts:
+    # Upstream-only: needs upstream's secrets and publishes to upstream's services.
+    if: github.repository == 'uxjulia/CrossInk'
     runs-on: ubuntu-latest
 
     steps:

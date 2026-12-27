@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   prepare-release:
+    # Upstream-only: needs upstream's secrets and publishes to upstream's services.
+    if: github.repository == 'uxjulia/CrossInk'
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.version.outputs.release_version }}

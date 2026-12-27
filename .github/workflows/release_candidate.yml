@@ -13,7 +13,8 @@ permissions:
 
 jobs:
   build-release-candidate:
-    if: startsWith(github.ref_name, 'release/')
+    # Upstream-only: needs upstream's secrets and publishes to upstream's services.
+    if: github.repository == 'uxjulia/CrossInk' && startsWith(github.ref_name, 'release/')
     runs-on: ubuntu-latest
     # Every matrix member builds the same source and computes the same tag.
     outputs:
