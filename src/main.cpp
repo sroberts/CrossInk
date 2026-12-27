@@ -1821,6 +1821,7 @@ void setup() {
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
   if (!cablePreparation && !Storage.begin()) {
+    auto description = StrId::STR_SD_START_FAILED;
 #if CROSSINK_APP_CAP_TIMED_WAKE
     if (timerWake) {
       // Settings live on the card, so the schedule is unknown: try again in an hour.
@@ -1830,7 +1831,6 @@ void setup() {
       return;
     }
 #endif
-    auto description = StrId::STR_SD_START_FAILED;
 #ifndef SIMULATOR
     switch (Storage.startupError()) {
       case HalStorage::StartupError::CardNotDetected:
