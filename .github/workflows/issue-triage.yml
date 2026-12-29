@@ -11,7 +11,8 @@ jobs:
   dispatch-triage:
     name: Dispatch triage workflow
     runs-on: ubuntu-latest
-    if: contains(github.event.issue.labels.*.name, 'bug')
+    # Upstream-only: needs upstream's secrets and publishes to upstream's services.
+    if: github.repository == 'uxjulia/CrossInk' && contains(github.event.issue.labels.*.name, 'bug')
 
     steps:
       - name: Dispatch triage workflow
