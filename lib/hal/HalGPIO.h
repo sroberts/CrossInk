@@ -150,8 +150,8 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-#if (FREEINK_DEVICE_PICCO || CROSSINK_APP_CAP_TIMED_WAKE) && !defined(SIMULATOR)
-  // Raw pin level. Picco boot routing; headless timer check-ins poll it to wake.
+#if (FREEINK_DEVICE_PICCO || CROSSINK_APP_CAP_AUTO_CHECK_IN) && !defined(SIMULATOR)
+  // Raw pin level. Picco boot routing; headless Shelf check-ins poll it to wake.
   bool isPowerButtonPhysicallyPressed() const { return inputMgr.isPowerButtonPhysicallyPressed(); }
 #endif
 

@@ -81,4 +81,42 @@ constexpr uint32_t secondsUntilNext(const Inputs& in) {
   return next;
 }
 
+// Opportunistic check-ins. Boards that power off in sleep (X3/X4) cannot wake
+// on a timer, so they check in on the way to sleep and on a power-button wake.
+// Every board with automatic check-in also checks in when a Wi-Fi feature
+// closes, because its network was just in use.
+enum class Trigger : uint8_t { Sleep, Wake, NetworkExit };
+
+struct DueInputs {
+  Trigger trigger = Trigger::Sleep;
+  // A battery-backed clock kept time while the reader was off. Without one the
+  // reader cannot tell how long it slept.
+  bool clockKeptTime = false;
+  bool hasLastAttempt = false;
+  int64_t nowUtc = 0;
+  int64_t lastAttemptUtc = 0;
+  uint32_t interval = kIntervalSeconds[kDefaultInterval];
+};
+
+// Without a clock that kept time, every sleep checks in (it may be a long
+// one) and a wake never does (the sleep just before it already checked). A
+// Wi-Fi feature closing still counts the interval: the clock ran only while
+// the reader was on, so it undercounts and errs toward checking less, and a
+// reading behind the last attempt is that lag, not a reset.
+//
+// With a clock that kept time, every trigger checks in once the interval has
+// passed. A reading behind the last attempt means the clock was reset, so it
+// counts as due.
+constexpr bool isDue(const DueInputs& in) {
+  if (!in.clockKeptTime) {
+    if (in.trigger == Trigger::Sleep) return true;
+    if (in.trigger == Trigger::Wake) return false;
+    if (!in.hasLastAttempt) return true;
+    if (in.nowUtc < in.lastAttemptUtc) return false;
+  } else if (!in.hasLastAttempt || in.nowUtc < in.lastAttemptUtc) {
+    return true;
+  }
+  return in.nowUtc - in.lastAttemptUtc >= static_cast<int64_t>(in.interval);
+}
+
 }  // namespace ShelfCheckInSchedule

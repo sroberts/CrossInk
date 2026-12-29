@@ -49,5 +49,18 @@
 #define CROSSINK_APP_CAP_TIMED_WAKE 0
 #endif
 
+// Opportunistic Shelf check-in for boards that cannot wake on a timer: the C3
+// (X3/X4) checks in on the way to sleep, from a display-less restart, and on a
+// power-button wake when its clock shows an interval has passed. Off in the
+// simulator, where deep sleep is a no-op.
+#if !defined(SIMULATOR) && FREEINK_MCU_C3
+#define CROSSINK_APP_CAP_SLEEP_CHECK_IN 1
+#else
+#define CROSSINK_APP_CAP_SLEEP_CHECK_IN 0
+#endif
+
+// Either kind of automatic check-in: gates the shared settings.
+#define CROSSINK_APP_CAP_AUTO_CHECK_IN (CROSSINK_APP_CAP_TIMED_WAKE || CROSSINK_APP_CAP_SLEEP_CHECK_IN)
+
 // Every button-only reader uses the full-screen menu and its bounded sample preview.
 #define CROSSINK_APP_READER_SAMPLE_PREVIEW (!CROSSINK_APP_CAP_TOUCH)
