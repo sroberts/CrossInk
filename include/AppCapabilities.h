@@ -39,5 +39,15 @@
 #endif
 #endif
 
+// Scheduled deep-sleep timer wakes (Shelf check-in). Only S3 boards whose
+// power latches stay held through sleep can wake on the RTC timer; the C3 sleep
+// path releases the battery latch, which is a full power-off. The simulator has
+// its own HAL and a no-op deep sleep, so it stays off there.
+#if !defined(SIMULATOR) && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_STICKY)
+#define CROSSINK_APP_CAP_TIMED_WAKE 1
+#else
+#define CROSSINK_APP_CAP_TIMED_WAKE 0
+#endif
+
 // Every button-only reader uses the full-screen menu and its bounded sample preview.
 #define CROSSINK_APP_READER_SAMPLE_PREVIEW (!CROSSINK_APP_CAP_TOUCH)

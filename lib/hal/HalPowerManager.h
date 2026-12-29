@@ -68,6 +68,12 @@ class HalPowerManager {
   // Setup wake up GPIO and enter deep sleep
   // Should be called inside main loop() to handle the lockCount
   void startDeepSleep(HalGPIO& gpio) const;
+
+  // Wake from deep sleep this many seconds from now; 0 cancels. Stored as a
+  // deadline in RTC memory, so every later startDeepSleep() arms the remaining
+  // time, including sleeps that never call this (a rejected power-button wake).
+  // A power-on reset clears it. No-op unless CROSSINK_APP_CAP_TIMED_WAKE.
+  static void setTimerWakeIn(uint32_t seconds);
   using ChargerStatus = BatteryMonitor::Status;
 #if FREEINK_DEVICE_PICCO
   // Called once at startup. USB light-sleep wakes use an intentional restart.
