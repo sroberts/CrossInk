@@ -357,6 +357,11 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
                         {StrId::STR_NEVER, StrId::STR_PERCENT_10, StrId::STR_PERCENT_20, StrId::STR_PERCENT_30},
                         "shelfCheckInMinBattery", StrId::STR_CAT_SYSTEM));
 #endif
+  // Edited under System > Shelf. Option order matches util/ShelfBriefName.h.
+  add(SettingInfo::Enum(StrId::STR_SHELF_KEEP_BRIEFS, &CrossPointSettings::shelfKeepBriefs,
+                        {StrId::STR_KEEP_LAST_3, StrId::STR_KEEP_LAST_7, StrId::STR_KEEP_LAST_14,
+                         StrId::STR_KEEP_LAST_30, StrId::STR_KEEP_ALL},
+                        "shelfKeepBriefs", StrId::STR_CAT_SYSTEM));
   // Persisted and available to the web settings API, but category-less because
   // the on-device editor lives under System > OPDS Servers.
   add(SettingInfo::String(StrId::STR_OPDS_DEFAULT_FOLDER, SETTINGS.opdsDownloadFolder,

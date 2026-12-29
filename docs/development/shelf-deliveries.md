@@ -3,7 +3,8 @@
 Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phase 2 (manual check-in) implemented on
 CrossInk branch `feat/shelf-check-in`; Phase 3 (scheduled check-in) implemented on `feat/shelf-timed-check-in`, not
 yet measured on hardware; Phases 4-5 implemented on Shelf branches `feat/auto-deliver` and `feat/morning-brief`;
-Phase 6 (X3/X4 check-in) implemented on `feat/shelf-sleep-check-in`, not yet run on hardware. Spans this repo and
+Phase 6 (X3/X4 check-in) implemented on `feat/shelf-sleep-check-in`, not yet run on hardware; Phase 7 (briefs on
+the reader) implemented on `feat/shelf-briefs` and Shelf `feat/morning-brief`. Spans this repo and
 `sroberts/shelf`.
 
 ## Goal
@@ -232,6 +233,8 @@ How it works instead:
   - A day with no mail builds nothing.
   - A restart within 4 h after the brief time builds that day's brief late; a later restart skips it.
 - **Feeds:** configured feeds are not a source yet.
+- **Feed marker (Phase 7):** a brief's feed entry carries `<category scheme="urn:shelf:source" term="brief"/>`
+  (`opds.SourceScheme`), so the reader can file it apart. Other deliveries carry no source category.
 - **Reader setting:** set the reader's Morning Check to the hour after `[brief] time`. With `time = "05:30"`, a
   6 AM Morning Check finds it waiting.
 
@@ -360,6 +363,25 @@ A plain function module, not an Activity: nothing is shown, and there is no rend
 - **Stack:** this runs on the main task, at the same depth as the OPDS browser's download path.
 - **C3 constraint:** the same code runs on the C3 in Phase 6 from a minimal network boot. Do not use PSRAM-only
   buffers.
+
+### Morning briefs on the reader (Phase 7) — implemented
+
+- **Filing:** `OpdsParser` sets `OpdsEntry::shelfBrief` from the feed marker, which fits in the entry's existing
+  padding. `ShelfCheckIn` saves those entries to `/Shelf/Briefs` instead of `/Shelf`.
+- **Order:** Shelf names a brief `<author> - <title> YYYY-MM-DD.epub`. `util/ShelfBriefName.h` reads the date before
+  the extension, so the order survives a changed `[brief] title`, and it doesn't depend on the X4's lagging clock.
+  A file without that date is never opened or deleted.
+- **Home:** `ShelfBriefs::refresh()` runs in `HomeActivity::onEnter()`. It finds the newest brief for a `Morning
+  Brief` entry after Library, in the list and minimal layouts. The cover-grid layout has a fixed menu and doesn't
+  show it.
+- **Retention:** the same pass deletes the oldest briefs beyond **System > Shelf > Keep Briefs** (3, 7, 14, 30 or
+  all; 7 by default).
+  - It cleans up the way the file browser's Delete does: cache, bookmarks, clippings, sync state and the Recent
+    entry.
+  - It never deletes the newest brief or the book last opened, and deletes at most 16 per visit.
+  - It runs in the full app rather than in a headless check-in boot, so every store it touches is loaded and the C3's
+    network boot heap is left alone.
+  - Each scan holds two names, not the folder's listing, so a year of briefs costs no more heap than three.
 
 ### Surfacing new items
 
@@ -500,6 +522,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 | 4 | shelf | Auto-deliver shelves; device-manifest pinning for delivered files (implemented) | `shelf sync --dry-run` shows no duplicate after a delivery |
 | 5 | shelf | Morning brief job + richer `SimpleBook` (implemented) | Brief appears in the feed at the configured time |
 | 6 | CrossInk | X3/X4 opportunistic check-in (implemented) | X4 device test |
+| 7 | both | Brief feed marker; `/Shelf/Briefs`, Home entry, Keep Briefs (implemented) | Home opens the newest brief; the eighth is pruned |
 
 ## Testing
 
@@ -522,7 +545,7 @@ Hourly cost ≈ (time awake × current awake) + (sleep current × 1 h).
 
 ## Open Questions
 
-1. **Retention.** Daily briefs pile up. Should the reader delete briefs older than N days itself, during a check-in,
-   in a Shelf-owned folder only? Or should that wait for Shelf's own sync (`--prune`)?
+1. **Retention.** Resolved in Phase 7: the reader keeps the last N briefs in `/Shelf/Briefs` (Keep Briefs, 7 by
+   default) and deletes older ones when Home opens, not during a check-in. Only that folder is touched.
 2. **C3 trigger.** Resolved in Phase 6: on the way to sleep, on wake, and when a Wi-Fi feature closes, with every
    sleep on the X4.
