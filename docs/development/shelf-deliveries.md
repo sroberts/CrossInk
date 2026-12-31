@@ -1,11 +1,8 @@
 # Design: Shelf Deliveries and Scheduled Check-In
 
-Status: Phase 1 (Shelf side) implemented on Shelf branch `feat/deliveries`; Phase 2 (manual check-in) implemented on
-CrossInk branch `feat/shelf-check-in`; Phase 3 (scheduled check-in) implemented on `feat/shelf-timed-check-in`, not
-yet measured on hardware; Phases 4-5 implemented on Shelf branches `feat/auto-deliver` and `feat/morning-brief`;
-Phase 6 (X3/X4 check-in) implemented on `feat/shelf-sleep-check-in`, not yet run on hardware; Phase 7 (briefs on
-the reader) implemented on `feat/shelf-briefs` and Shelf `feat/morning-brief`. Spans this repo and
-`sroberts/shelf`.
+Status: Phases 1-7 are implemented and merged to `main` in this repo and in `sroberts/shelf`. Not yet verified on
+hardware: the manual check-in (Phase 2), the scheduled check-in (Phase 3) and its power budget, the X3/X4 check-in
+(Phase 6), and briefs on the reader (Phase 7).
 
 ## Goal
 
